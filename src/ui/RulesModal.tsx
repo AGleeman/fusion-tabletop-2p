@@ -69,7 +69,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
               <li>同色/同点数/同功能牌可连续按 UNO 打出；<code>反转</code>翻转行动方向，<code>跳过</code>跳过下家，<code>+2/+4</code><strong>立即为自己加摸 2/4 张主牌！</strong></li>
               <li><strong>UNO 颜色顺风增益【杀】</strong>：当前色红→红桃【杀】变火杀；蓝→黑桃【杀】变雷杀；黄→方块【杀】破防；绿→梅花【杀】命中摸 1 张主牌。</li>
               <li><strong>【无懈可击】</strong>已正式实装：可抵消敌方任意锦囊（含群体锦囊）以及 <strong>UNO 跳过</strong>！</li>
-              <li>剩 1 张主牌请点<strong>“喊 UNO!”</strong>，<strong>每喊一次 UNO 获得 +1 UNO 叠层</strong>（可自由当作 <strong>🍑桃复活棋子</strong> 或 <strong>🍶酒师长以下+1级</strong>），否则可被抓包罚摸 2 张；<strong>所有复活渠道均支持玩家自选要复活哪一枚阵亡棋子</strong>；打空主牌触发<strong>UNO 清手大爆发</strong>！</li>
+              <li>剩 1 张主牌请点<strong>“喊 UNO!”</strong>，<strong>每喊一次 UNO 获得 +1 UNO 叠层</strong>（可自由当作 <strong>🍑桃复活棋子</strong> 或 <strong>🍶酒师长以下+1级</strong>），否则可被抓包罚摸 2 张；<strong>所有复活渠道均支持玩家自选要复活哪一枚阵亡棋子</strong>；打空主牌触发<strong>UNO 清手爆破</strong>（不自动摸 4 张，避免无限摸牌且方便诸葛亮【空城】）！</li>
             </ul>
           </section>
 

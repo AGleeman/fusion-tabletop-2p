@@ -204,6 +204,17 @@ describe('2P Fusion Engine Core Mechanics', () => {
 
     // 7. 方天画戟 in 1v1 sweeps opponent's outside-camp piece
     expect(getTrickEligibleTargets(s.board, 1).length).toBeGreaterThan(0);
+
+    // 8. Emptying hand triggers UNO burst WITHOUT auto-drawing 4 cards
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    s.pendingPrompt = null;
+    s.unoActiveColor = 'red';
+    const lastUno = makeCard('u_last_0', 'UNO数字5', 'uno', 5, { unoColor: 'red', unoNumber: 5 });
+    s.players[0].mainHand = [lastUno];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: lastUno.id });
+    expect(s.players[0].mainHand.length).toBe(0);
+    expect(s.players[0].unoCalled).toBe(false);
   });
 });
 

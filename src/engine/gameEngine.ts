@@ -990,7 +990,6 @@ function checkZeroCardUnoBurst(state: GameState, seat: Seat): void {
       inflictPieceLoss(state, p.seat, seat, 1, undefined, false, 'UNO 清手爆破');
     }
   }
-  drawMainCards(state, seat, 4);
   player.unoCalled = false;
 }
 
