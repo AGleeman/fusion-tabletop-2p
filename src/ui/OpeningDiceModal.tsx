@@ -620,6 +620,7 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
             ref={canvasRef}
             width={W}
             height={H}
+            style={{ touchAction: 'none' }}
             className={`dice-canvas ${activeSeat === 0 && !isRolling && winnerSeat === null ? 'interactive' : ''}`}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handleCanvasPointerMove}

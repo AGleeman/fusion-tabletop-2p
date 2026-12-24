@@ -1,10 +1,17 @@
 import React from 'react';
 import { GameState, SEAT_NAMES, Seat, SgsCard } from '../engine/types';
 import { getSeatPieceCount } from '../engine/boardTopology';
+import { getEffectiveHandLimit } from '../engine/gameEngine';
 import { GENERALS } from '../engine/generals';
 import { SUIT_LABEL, formatTile } from '../engine/mahjong';
 import { rankLabel, suitSymbol } from '../engine/junzhengDeck';
 import { GeneralPortrait } from './GeneralPortrait';
+
+export interface InspectInfo {
+  title: string;
+  subtitle?: string;
+  description: string;
+}
 
 export interface PlayerTargetSession {
   kind: 'tiesuo' | 'single_trick';
@@ -18,15 +25,41 @@ export interface PlayerTargetSession {
 
 interface Props {
   state: GameState;
+  mySeat?: Seat;
   officeMode: boolean;
   playerTargetSession?: PlayerTargetSession | null;
   onSelectTargetSeat?: (seat: Seat) => void;
   onCatchUno: (targetSeat: Seat) => void;
+  onInspect?: (info: InspectInfo) => void;
 }
 
-function EquipMiniSlot({ icon, label, card }: { icon: string; label: string; card: SgsCard | null }) {
+function EquipMiniSlot({
+  icon,
+  label,
+  card,
+  onInspect,
+}: {
+  icon: string;
+  label: string;
+  card: SgsCard | null;
+  onInspect?: (info: InspectInfo) => void;
+}) {
   return (
-    <div className={`opp-eq-slot ${card ? 'filled' : 'empty'} hover-tip-wrap`}>
+    <div
+      className={`opp-eq-slot ${card ? 'filled tappable' : 'empty'} hover-tip-wrap`}
+      onClick={
+        card && onInspect
+          ? (e) => {
+              e.stopPropagation();
+              onInspect({
+                title: `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}`,
+                subtitle: `装备 · ${label}`,
+                description: card.description,
+              });
+            }
+          : undefined
+      }
+    >
       <span className="eq-icon">{icon}</span>
       <span className="eq-name">{card ? card.name : label}</span>
       {card && (
@@ -43,15 +76,18 @@ function EquipMiniSlot({ icon, label, card }: { icon: string; label: string; car
 
 export const PlayerPanels: React.FC<Props> = ({
   state,
+  mySeat = 0,
   officeMode,
   playerTargetSession,
   onSelectTargetSeat,
   onCatchUno,
+  onInspect,
 }) => {
-  const s: Seat = 1;
+  const s: Seat = mySeat === 0 ? 1 : 0;
   const p = state.players[s];
   const gen = GENERALS[p.generalId];
   const pieces = getSeatPieceCount(state.board, s);
+  const effLimit = getEffectiveHandLimit(p);
   const isCurrent = state.currentSeat === s && !state.pendingPrompt;
   const canCatch = p.mainHand.length === 1 && !p.unoCalled && !p.eliminated;
   const skipped = state.skipSeats.includes(s);
@@ -72,11 +108,25 @@ export const PlayerPanels: React.FC<Props> = ({
           </div>
         )}
         <div className="opp-top-grid">
-          <div className="hover-tip-wrap">
+          <div
+            className="hover-tip-wrap tappable"
+            onClick={
+              onInspect
+                ? (e) => {
+                    e.stopPropagation();
+                    onInspect({
+                      title: `${gen.name} · [${gen.kingdom}]`,
+                      subtitle: `手牌上限 ${effLimit}（基础${p.handLimit}${p.unoStack > 0 ? `+UNO叠层${p.unoStack}` : ''}） · ${gen.skillNames.join(' · ')}`,
+                      description: gen.summary,
+                    });
+                  }
+                : undefined
+            }
+          >
             <GeneralPortrait generalId={p.generalId} size="sm" officeMode={officeMode} />
             <div className="hover-tip-card tip-below">
               <div className="ht-title">
-                {gen.name} · [{gen.kingdom}] · 手牌上限 {gen.handLimit}
+                {gen.name} · [{gen.kingdom}] · 手牌上限 {effLimit}
               </div>
               <div className="ht-skill">{gen.skillNames.join(' · ')}</div>
               <div className="ht-desc">{gen.summary}</div>
@@ -89,6 +139,7 @@ export const PlayerPanels: React.FC<Props> = ({
                 <span className="opp-dot" />
                 <strong>{SEAT_NAMES[s]}</strong>
                 {state.enableGenerals && <span className="opp-gen">{gen.name}</span>}
+                {p.isBot && <span className="bot-tag">AI</span>}
               </div>
               <div className="opp-hp">
                 {p.eliminated ? '已出局' : `棋:${pieces} · 亡:${p.fallenPieces.length}`}
@@ -96,9 +147,9 @@ export const PlayerPanels: React.FC<Props> = ({
             </div>
 
             <div className="opp-stats">
-              <span>主牌:{p.mainHand.length}/{p.handLimit}</span>
+              <span>主牌:{p.mainHand.length}/{effLimit}</span>
               <span>麻将:{p.mahjongHand.length}</span>
-              <span className="dq-tag">缺{SUIT_LABEL[p.dingque]}</span>
+              {p.dingque && <span className="dq-tag">缺{SUIT_LABEL[p.dingque]}</span>}
               {p.huCount > 0 && <span className="hu-badge">胡×{p.huCount} 🚀</span>}
               {p.engineerBuffRounds > 0 && <span className="buff-badge">✈️工兵{p.engineerBuffRounds}</span>}
               {p.chained && <span className="chain-badge">⛓连环</span>}
@@ -111,10 +162,10 @@ export const PlayerPanels: React.FC<Props> = ({
         </div>
 
         <div className="opp-equip-grid">
-          <EquipMiniSlot icon="⚔" label="武器" card={p.equipment.weapon} />
-          <EquipMiniSlot icon="🛡" label="防具" card={p.equipment.armor} />
-          <EquipMiniSlot icon="🐎" label="+1马" card={p.equipment.horsePlus} />
-          <EquipMiniSlot icon="🏇" label="-1马" card={p.equipment.horseMinus} />
+          <EquipMiniSlot icon="⚔" label="武器" card={p.equipment.weapon} onInspect={onInspect} />
+          <EquipMiniSlot icon="🛡" label="防具" card={p.equipment.armor} onInspect={onInspect} />
+          <EquipMiniSlot icon="🐎" label="+1马" card={p.equipment.horsePlus} onInspect={onInspect} />
+          <EquipMiniSlot icon="🏇" label="-1马" card={p.equipment.horseMinus} onInspect={onInspect} />
         </div>
 
         <div className="opp-judge-row">
@@ -123,7 +174,22 @@ export const PlayerPanels: React.FC<Props> = ({
             <span className="judge-empty">无</span>
           ) : (
             p.delayTricks.map((d) => (
-              <span key={d.id} className="judge-chip hover-tip-wrap">
+              <span
+                key={d.id}
+                className="judge-chip hover-tip-wrap tappable"
+                onClick={
+                  onInspect
+                    ? (e) => {
+                        e.stopPropagation();
+                        onInspect({
+                          title: `⏳ ${d.name}`,
+                          subtitle: `延时锦囊（${SEAT_NAMES[s]}判定区）`,
+                          description: d.description,
+                        });
+                      }
+                    : undefined
+                }
+              >
                 ⏳{d.name}
                 <div className="hover-tip-card tip-below">
                   <div className="ht-title">{d.name}</div>

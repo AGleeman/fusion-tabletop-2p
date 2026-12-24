@@ -13,10 +13,11 @@ import {
 import { createMainDeck } from '../junzhengDeck';
 import { analyzeCombo } from '../doudizhu';
 import { canPlayAsUno, isUnoPlayableCard } from '../uno';
-import { createMahjongWall } from '../mahjong';
+import { checkHu, createMahjongWall } from '../mahjong';
 import {
   createInitialState,
   dispatchAction,
+  getEffectiveHandLimit,
   getRemainingChessMoves,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
@@ -89,10 +90,12 @@ describe('2P Luzhanqi 12×5 Board Topology', () => {
 });
 
 describe('2P Fusion Engine Core Mechanics', () => {
-  it('ships exact 376 main cards and 108 mahjong tiles, UNO 2-9 only as poker', () => {
+  it('ships exact 376 main cards and 72 fast mahjong tiles (wan+tiao only), UNO 2-9 only as poker', () => {
     const deck = createMainDeck();
     expect(deck.length).toBe(376);
-    expect(createMahjongWall().length).toBe(108);
+    const wall = createMahjongWall();
+    expect(wall.length).toBe(72);
+    expect(wall.some((t) => t.suit === 'tong')).toBe(false);
     const topRed5 = deck.find((c) => c.unoNumber === 5 && c.unoColor === 'red')!;
     expect(isUnoPlayableCard(makeCard('bad_j', '杀', 'heart', 11))).toBe(false);
     expect(canPlayAsUno(makeCard('ok_7', '火杀', 'heart', 7), topRed5, 'red')).toBe(true);
@@ -101,12 +104,35 @@ describe('2P Fusion Engine Core Mechanics', () => {
     expect(analyzeCombo([u7, pk7])?.type).toBe('pair');
   });
 
+  it('deals 10 Mahjong tiles with no dingque and allows fast 11-tile Hu (3 melds + 1 pair)', () => {
+    const s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 777),
+      firstSeat: 0,
+      deferFirstTurn: true,
+      seed: 777,
+    });
+    expect(s.players[0].mahjongHand.length).toBe(10);
+    expect(s.players[1].mahjongHand.length).toBe(10);
+    expect(s.players[0].dingque).toBeNull();
+    expect(s.players[1].dingque).toBeNull();
+
+    // 11-tile mixed wan+tiao hand (no dingque!) wins cleanly!
+    const fastHuHand: MahjongTile[] = [
+      makeTile('w1', 'wan', 1), makeTile('w2', 'wan', 2), makeTile('w3', 'wan', 3),
+      makeTile('w4', 'wan', 5), makeTile('w5', 'wan', 5), makeTile('w6', 'wan', 5),
+      makeTile('t1', 'tiao', 2), makeTile('t2', 'tiao', 3), makeTile('t3', 'tiao', 4),
+      makeTile('t4', 'tiao', 8), makeTile('t5', 'tiao', 8),
+    ];
+    expect(checkHu(fastHuHand, [], null).canHu).toBe(true);
+  });
+
   it('requires manual DISCARD_HAND selection, supports UNO stack, REVIVE_PIECE_PICK & FLAG_DYING_RESCUE', () => {
     let s = createInitialState({
       enableGenerals: true,
       playerGeneral: 'zhangfei',
       southFormation: generatePresetFormation(0, 'balanced', 801),
-      southDingque: 'wan',
       firstSeat: 0,
       seed: 801,
     });
@@ -114,7 +140,7 @@ describe('2P Fusion Engine Core Mechanics', () => {
     s.players[0].isBot = false;
     s.players[1].isBot = false;
 
-    // 1. 张飞 with 2 杀 gets 2 moves
+    // 1. 张飞 base move budget is strictly 1 (never inflated by 【杀】 count!)
     const s1 = makeCard('s1', '杀', 'heart', 7);
     const s2 = makeCard('s2', '杀', 'diamond', 8);
     const k1 = makeCard('k1', '桃', 'heart', 4);
@@ -122,7 +148,7 @@ describe('2P Fusion Engine Core Mechanics', () => {
     const d1 = makeCard('d1', '扑克', 'club', 3, { category: 'poker' });
     const d2 = makeCard('d2', '扑克', 'club', 4, { category: 'poker' });
     s.players[0].mainHand = [s1, s2, k1, k2, d1, d2];
-    expect(getRemainingChessMoves(s, 0)).toBe(2);
+    expect(getRemainingChessMoves(s, 0)).toBe(1);
 
     // 2. Manual DISCARD_HAND
     s.turnFlags.movedPiece = true;
@@ -244,5 +270,56 @@ describe('Headless 2-Bot Stress Simulation', () => {
       expect(s.turn).toBeGreaterThan(8);
       expect(s.logs.length).toBeGreaterThan(15);
     }
+  });
+});
+
+describe('2P Phase 1 Mechanics: 司马懿【鬼才】, UNO Hand Limit & Draw-Phase 【突袭】', () => {
+  it('supports SIMAYI_GUICAI with Poker card and populates lastJudge', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'simayi',
+      southFormation: generatePresetFormation(0, 'balanced', 901),
+      firstSeat: 0,
+      seed: 901,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    s.players[1].equipment.armor = makeCard('bg_2p', '八卦阵', 'spade', 2, { category: 'armor' });
+    const pkRed = makeCard('pk_r', '♥6', 'heart', 6, { category: 'poker' });
+    s.players[0].mainHand = [pkRed];
+    s.mainDeck.push(makeCard('blk_2p', '杀', 'spade', 8));
+    const fromId = nodeId(6, 2);
+    const toId = nodeId(5, 2);
+    s.board[fromId] = { id: 'p0_c', owner: 0, kind: 'commander', revealed: true };
+    s.board[toId] = { id: 'p1_p', owner: 1, kind: 'platoon', revealed: true };
+
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId, toId });
+    expect(s.pendingPrompt?.kind).toBe('SIMAYI_GUICAI');
+    s = dispatchAction(s, { type: 'RESPOND_GUICAI', seat: 0, cardId: pkRed.id });
+    expect(s.lastJudge?.replacedCard?.id).toBe(pkRed.id);
+    expect(s.lastJudge?.hit).toBe(true);
+    expect(s.board[toId]?.id).toBe('p1_p');
+  });
+
+  it('adds +1 hand limit per UNO stack and triggers draw-phase TUXI_CHOICE (max 1 target)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhangliao',
+      southFormation: generatePresetFormation(0, 'balanced', 902),
+      firstSeat: 0,
+      seed: 902,
+    });
+    expect(s.pendingPrompt?.kind).toBe('TUXI_CHOICE');
+    if (s.pendingPrompt?.kind === 'TUXI_CHOICE') {
+      expect(s.pendingPrompt.maxTargets).toBe(1);
+    }
+    const beforeSelf = s.players[0].mainHand.length;
+    const beforeOpp = s.players[1].mainHand.length;
+    s = dispatchAction(s, { type: 'RESPOND_TUXI', seat: 0, targetSeats: [1] });
+    expect(s.players[1].mainHand.length).toBe(beforeOpp - 1);
+    expect(s.players[0].mainHand.length).toBe(beforeSelf + 4); // stole 1 + drew 3
+
+    s.players[0].unoStack = 2;
+    expect(getEffectiveHandLimit(s.players[0])).toBe(6);
   });
 });

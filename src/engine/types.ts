@@ -217,7 +217,7 @@ export interface PlayerState {
   mahjongMelds: MahjongMeld[];
   mahjongRiver: MahjongTile[];
   lastDrawnMahjongTileId?: string | null;
-  dingque: MahjongSuit;
+  dingque: MahjongSuit | null;
   hasHu: boolean;
   huCount: number;
   totalFan: number;
@@ -296,6 +296,7 @@ export interface PickOutsidePiecePrompt {
   allowChain?: boolean;
   nextPicks?: OutsidePickItem[];
   resumeSgsPrompt?: SgsResponsePrompt;
+  afterPicksContinueTurnStart?: { seat: Seat; remainingDelays: SgsCard[] };
 }
 
 export interface HuoGongPrompt {
@@ -428,6 +429,40 @@ export interface MissileTargetPrompt {
   remainingShots?: number;
 }
 
+export interface SimayiGuicaiPrompt {
+  kind: 'SIMAYI_GUICAI';
+  simayiSeat: Seat;
+  judgeTargetSeat: Seat;
+  trickName: '闪电' | '乐不思蜀' | '兵粮寸断' | '八卦阵';
+  judgeCard: SgsCard;
+  delayCard?: SgsCard;
+  remainingDelays?: SgsCard[];
+  baguaContext?: {
+    mode: 'chess_combat' | 'jiedao_clash';
+    attackerSeat: Seat;
+    fromId?: string;
+    toId?: string;
+    retreatId?: string;
+    wineBoost?: boolean;
+    gudingKill?: boolean;
+    element?: 'fire' | 'thunder';
+    drawOnHit?: boolean;
+    shaCard?: SgsCard;
+    triggerFangtian?: boolean;
+    deferCixiongToHuman?: boolean;
+    jiedaoCasterSeat?: Seat;
+    jiedaoAttackerNodeId?: string;
+    jiedaoDefenderNodeId?: string;
+  };
+}
+
+export interface TuxiChoicePrompt {
+  kind: 'TUXI_CHOICE';
+  seat: Seat;
+  eligibleTargets: Seat[];
+  maxTargets: number;
+}
+
 export type PendingPrompt =
   | SgsResponsePrompt
   | SgsTrickReversePrompt
@@ -440,6 +475,8 @@ export type PendingPrompt =
   | QilinHorsePickPrompt
   | RevivePiecePickPrompt
   | FlagDyingRescuePrompt
+  | SimayiGuicaiPrompt
+  | TuxiChoicePrompt
   | DdzChainPrompt
   | MahjongMoqieDiscardPrompt
   | MahjongGangDiscardPrompt
@@ -474,6 +511,7 @@ export type EffectKind =
   | 'sha'
   | 'fire_sha'
   | 'thunder_sha'
+  | 'duel'
   | 'shan'
   | 'peach'
   | 'wine'
@@ -488,6 +526,18 @@ export interface CombatEffectEvent {
   label: string;
   fromNodeId?: string;
   toNodeId?: string;
+  timestamp: number;
+}
+
+export interface JudgeAnimationEvent {
+  id: number;
+  targetSeat: Seat;
+  trickName: '闪电' | '乐不思蜀' | '兵粮寸断' | '八卦阵';
+  judgeCard: SgsCard;
+  replacedBySeat?: Seat;
+  replacedCard?: SgsCard;
+  hit: boolean;
+  resultText: string;
   timestamp: number;
 }
 
@@ -509,10 +559,14 @@ export interface GameConfig {
   enableGenerals: boolean;
   playerGeneral: GeneralId;
   southFormation: Record<string, PieceKind>;
-  southDingque?: MahjongSuit;
+  southDingque?: MahjongSuit | null;
   firstSeat?: Seat;
   deferFirstTurn?: boolean;
   seed?: number;
+  seatBots?: [boolean, boolean];
+  seatNames?: [string, string];
+  seatGenerals?: Partial<Record<Seat, GeneralId>>;
+  seatFormations?: Partial<Record<Seat, Record<string, PieceKind>>>;
 }
 
 export interface GameState {
@@ -543,6 +597,7 @@ export interface GameState {
   nextLogId: number;
   lastMissile: MissileAnimation | null;
   lastEffect: CombatEffectEvent | null;
+  lastJudge: JudgeAnimationEvent | null;
   lastCombatNodeId: string | null;
   rngState: number;
 }
@@ -578,5 +633,8 @@ export type GameAction =
   | { type: 'USE_GENERAL_SKILL'; seat: Seat; skill: 'rende' | 'zhiheng' | 'tuxi'; cardIds?: string[]; targetSeat?: Seat; secondTargetSeat?: Seat }
   | { type: 'SET_GENERAL'; seat: Seat; generalId: GeneralId }
   | { type: 'SET_DINGQUE'; seat: Seat; suit: MahjongSuit }
+  | { type: 'RESPOND_GUICAI'; seat: Seat; cardId?: string }
+  | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[] }
+  | { type: 'TOGGLE_SEAT_BOT'; seat: Seat; isBot: boolean }
   | { type: 'END_TURN'; seat: Seat }
   | { type: 'DISCARD_MAIN_CARDS'; seat: Seat; cardIds: string[] };

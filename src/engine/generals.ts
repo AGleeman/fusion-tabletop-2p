@@ -23,7 +23,7 @@ export const GENERALS: Record<GeneralId, GeneralDef> = {
     kingdom: '魏',
     handLimit: 3,
     skillNames: ['反馈', '鬼才'],
-    summary: '每阵亡 1 枚己方棋子，从来源夺取 1 张主牌；延时锦囊判定更易避险。',
+    summary: '每阵亡 1 枚己方棋子，从来源夺取 1 张主牌；【鬼才】可在延时锦囊与八卦阵判定时用三国杀牌或扑克牌改判！',
   },
   guojia: {
     id: 'guojia',
@@ -39,7 +39,7 @@ export const GENERALS: Record<GeneralId, GeneralDef> = {
     kingdom: '魏',
     handLimit: 4,
     skillNames: ['突袭'],
-    summary: '每回合限 1 次，从敌方夺取 1 张主牌。',
+    summary: '摸牌阶段可选择放弃摸 1 张牌，从对手处抽取 1 张主牌（也可放弃突袭正常摸 4 张）。',
   },
   liubei: {
     id: 'liubei',
@@ -63,7 +63,7 @@ export const GENERALS: Record<GeneralId, GeneralDef> = {
     kingdom: '蜀',
     handLimit: 4,
     skillNames: ['咆哮'],
-    summary: '出牌阶段使用【杀】发起军棋进攻无次数限制，首张【杀】不可被【闪】响应；本回合每有 1 张可用【杀】即可对应移动 1 次棋子！',
+    summary: '每回合 1 次基础移动 + 1 次免费【杀】；额外打出【杀】牌可获得仅限进攻吃子的追击移动，首张【杀】不可被【闪】响应！',
   },
   zhugeliang: {
     id: 'zhugeliang',

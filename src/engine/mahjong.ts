@@ -1,6 +1,7 @@
 import { HuResult, MahjongMeld, MahjongSuit, MahjongTile, PlayerState } from './types';
 
-export const MAHJONG_SUITS: MahjongSuit[] = ['wan', 'tiao', 'tong'];
+// 2P Fast Mahjong: only 万 (wan) + 条 (tiao) = 72 tiles total, NO 定缺!
+export const MAHJONG_SUITS: MahjongSuit[] = ['wan', 'tiao'];
 
 export const SUIT_LABEL: Record<MahjongSuit, string> = {
   wan: '万',
@@ -19,6 +20,7 @@ export function formatTileKey(key: string): string {
   return `${val}${SUIT_LABEL[suit as MahjongSuit] || suit}`;
 }
 
+/** 72 tiles: 2 suits (wan, tiao) × 9 ranks × 4 copies */
 export function createMahjongWall(): MahjongTile[] {
   const wall: MahjongTile[] = [];
   let seq = 1;
@@ -36,10 +38,9 @@ export function createMahjongWall(): MahjongTile[] {
   return wall;
 }
 
-export function sortMahjongHand(hand: MahjongTile[], dingque?: MahjongSuit): MahjongTile[] {
+export function sortMahjongHand(hand: MahjongTile[], dingque?: MahjongSuit | null): MahjongTile[] {
   const suitOrder: Record<MahjongSuit, number> = { wan: 0, tiao: 1, tong: 2 };
   return [...hand].sort((a, b) => {
-    // Put dingque tiles at the right end for quick visual warning
     if (dingque) {
       const ad = a.suit === dingque ? 1 : 0;
       const bd = b.suit === dingque ? 1 : 0;
@@ -75,11 +76,7 @@ function toCountsMap(tiles: MahjongTile[]): Record<string, number> {
   return counts;
 }
 
-/** Backtracking check for standard melds (0..4) + all triplets info */
-function canFormAllMelds(
-  counts: number[], // length 27: 0..8 wan, 9..17 tiao, 18..26 tong
-  allowSequence: boolean
-): boolean {
+function canFormAllMelds(counts: number[], allowSequence: boolean): boolean {
   let first = -1;
   for (let i = 0; i < 27; i++) {
     if (counts[i] > 0) {
@@ -89,7 +86,6 @@ function canFormAllMelds(
   }
   if (first === -1) return true;
 
-  // Try triplet
   if (counts[first] >= 3) {
     counts[first] -= 3;
     if (canFormAllMelds(counts, allowSequence)) {
@@ -99,7 +95,6 @@ function canFormAllMelds(
     counts[first] += 3;
   }
 
-  // Try sequence within same suit
   if (allowSequence) {
     const pos = first % 9;
     if (pos <= 6 && counts[first + 1] > 0 && counts[first + 2] > 0) {
@@ -138,18 +133,20 @@ export interface HuContext {
 export function checkHu(
   hand: MahjongTile[],
   melds: MahjongMeld[],
-  dingque: MahjongSuit,
+  dingque: MahjongSuit | null | undefined,
   ctx: HuContext = {}
 ): HuResult {
-  // Sichuan rule: cannot Hu with any dingque tile in hand or melds
-  if (hand.some((t) => t.suit === dingque)) {
-    return { canHu: false, fan: 0, patterns: [] };
-  }
-  if (melds.some((m) => m.tiles.some((t) => t.suit === dingque))) {
-    return { canHu: false, fan: 0, patterns: [] };
+  // Only enforce dingque when explicitly set (2P fast mode uses null = no dingque)
+  if (dingque) {
+    if (hand.some((t) => t.suit === dingque)) {
+      return { canHu: false, fan: 0, patterns: [] };
+    }
+    if (melds.some((m) => m.tiles.some((t) => t.suit === dingque))) {
+      return { canHu: false, fan: 0, patterns: [] };
+    }
   }
 
-  // Total effective tile count must be 3*k + 2
+  // Must be 3*k + 2 (e.g. 11 tiles = 3 melds + 1 pair in 2P fast mode, or 14 in classic)
   if (hand.length % 3 !== 2) {
     return { canHu: false, fan: 0, patterns: [] };
   }
@@ -164,7 +161,7 @@ export function checkHu(
   let valid = false;
   let isDuiDuiHu = false;
 
-  // 1. Check 七对 / 龙七对 (no open melds, 14 tiles)
+  // Classic 7-pair check when hand has 14 tiles and no melds
   if (melds.length === 0 && hand.length === 14) {
     let pairs = 0;
     let quads = 0;
@@ -185,7 +182,7 @@ export function checkHu(
     }
   }
 
-  // 2. Check standard (melds + pair) — check 对对胡 across ALL candidate pairs first!
+  // Standard melds + pair (works cleanly for 11 tiles = 3 melds + 1 pair!)
   if (!valid) {
     for (let i = 0; i < 27; i++) {
       if (flat[i] >= 2) {
@@ -224,7 +221,6 @@ export function checkHu(
 
   if (!valid) return { canHu: false, fan: 0, patterns: [] };
 
-  // Root count (根: 4 of a kind across hand + melds)
   const fullCounts = toCountsMap(allTiles);
   let genCount = 0;
   for (const c of Object.values(fullCounts)) {
@@ -258,13 +254,13 @@ export function checkHu(
 export function getTingTiles(
   hand: MahjongTile[],
   melds: MahjongMeld[],
-  dingque: MahjongSuit
+  dingque: MahjongSuit | null | undefined
 ): string[] {
   if (hand.length % 3 !== 1) return [];
-  if (hand.some((t) => t.suit === dingque)) return [];
+  if (dingque && hand.some((t) => t.suit === dingque)) return [];
   const tings: string[] = [];
   for (const suit of MAHJONG_SUITS) {
-    if (suit === dingque) continue;
+    if (dingque && suit === dingque) continue;
     for (let value = 1; value <= 9; value++) {
       const dummy: MahjongTile = { id: '__test__', suit, value: value as MahjongTile['value'] };
       if (checkHu([...hand, dummy], melds, dingque).canHu) {
@@ -280,11 +276,10 @@ export function getDiscardClaims(
   discardedTile: MahjongTile
 ): { canHu: boolean; huResult: HuResult; canGang: boolean; canPeng: boolean } {
   const huResult = checkHu([...player.mahjongHand, discardedTile], player.mahjongMelds, player.dingque);
-  // Already-Hu players in 血流 can ONLY Hu (cannot change hand shape with Peng/Gang)
   if (player.hasHu) {
     return { canHu: huResult.canHu, huResult, canGang: false, canPeng: false };
   }
-  if (discardedTile.suit === player.dingque) {
+  if (player.dingque && discardedTile.suit === player.dingque) {
     return { canHu: false, huResult: { canHu: false, fan: 0, patterns: [] }, canGang: false, canPeng: false };
   }
   const sameCount = player.mahjongHand.filter(
@@ -311,7 +306,7 @@ export function getSelfActions(player: PlayerState, isGangKai = false): {
   if (!player.hasHu) {
     const counts = toCountsMap(player.mahjongHand);
     for (const [k, count] of Object.entries(counts)) {
-      if (count >= 4 && !k.startsWith(`${player.dingque}_`)) {
+      if (count >= 4 && (!player.dingque || !k.startsWith(`${player.dingque}_`))) {
         anGangKeys.push(k);
       }
     }
@@ -319,7 +314,7 @@ export function getSelfActions(player: PlayerState, isGangKai = false): {
       if (m.type === 'peng' && m.tiles.length === 3) {
         const ref = m.tiles[0];
         if (
-          ref.suit !== player.dingque &&
+          (!player.dingque || ref.suit !== player.dingque) &&
           player.mahjongHand.some((t) => t.suit === ref.suit && t.value === ref.value)
         ) {
           buGangKeys.push(tileKey(ref.suit, ref.value));

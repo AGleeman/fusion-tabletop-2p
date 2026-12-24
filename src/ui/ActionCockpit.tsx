@@ -22,12 +22,14 @@ import {
 import {
   canUseShaThisTurn,
   getBeatingCombosForPrompt,
+  getEffectiveHandLimit,
   getFlagRescueOptions,
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getValidEndTurnStatus,
   hasZhangbaSha,
   isCardUsableAsSha,
+  isGuicaiCard,
 } from '../engine/gameEngine';
 import {
   getMobileNonFlagNodes,
@@ -38,7 +40,7 @@ import {
 import { GENERALS } from '../engine/generals';
 import { CardVisual, UnoMiniCard } from './CardVisual';
 import { GeneralPortrait } from './GeneralPortrait';
-import { PlayerTargetSession } from './PlayerPanels';
+import { InspectInfo, PlayerTargetSession } from './PlayerPanels';
 
 export interface BoardTargetSession {
   cardId: string;
@@ -50,6 +52,7 @@ export interface BoardTargetSession {
 
 interface Props {
   state: GameState;
+  mySeat?: Seat;
   onDispatch: (action: GameAction) => void;
   onSelectShaCards?: (cardIds: string[]) => void;
   onArmDdzSha?: (armed: boolean) => void;
@@ -61,12 +64,35 @@ interface Props {
   onSelectTargetSeat: (seat: Seat) => void;
   onConfirmPlayerTarget: () => void;
   onCancelPlayerTargeting: () => void;
+  onInspect?: (info: InspectInfo) => void;
   officeMode: boolean;
 }
 
-function HeroEquipSlot({ icon, label, card }: { icon: string; label: string; card: SgsCard | null }) {
+function HeroEquipSlot({
+  icon,
+  label,
+  card,
+  onInspect,
+}: {
+  icon: string;
+  label: string;
+  card: SgsCard | null;
+  onInspect?: (info: InspectInfo) => void;
+}) {
   return (
-    <div className={`equip-slot ${card ? 'filled' : 'empty'} hover-tip-wrap`}>
+    <div
+      className={`equip-slot ${card ? 'filled tappable' : 'empty'} hover-tip-wrap`}
+      onClick={
+        card && onInspect
+          ? () =>
+              onInspect({
+                title: `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}`,
+                subtitle: `装备 · ${label}`,
+                description: card.description,
+              })
+          : undefined
+      }
+    >
       <span className="es-label">{icon} {label}</span>
       <span className="es-value">
         {card ? `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}` : '空位'}
@@ -85,6 +111,7 @@ function HeroEquipSlot({ icon, label, card }: { icon: string; label: string; car
 
 export const ActionCockpit: React.FC<Props> = ({
   state,
+  mySeat = 0,
   onDispatch,
   onSelectShaCards,
   onArmDdzSha,
@@ -96,15 +123,37 @@ export const ActionCockpit: React.FC<Props> = ({
   onSelectTargetSeat,
   onConfirmPlayerTarget,
   onCancelPlayerTargeting,
+  onInspect,
   officeMode,
 }) => {
-  const me = state.players[0];
+  const me = state.players[mySeat];
+  const effHandLimit = getEffectiveHandLimit(me);
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [sortMode, setSortMode] = useState<'category' | 'rank'>('category');
   const [needColorPickerFor, setNeedColorPickerFor] = useState<string | null>(null);
   const [guanshiEquipSlots, setGuanshiEquipSlots] = useState<Array<'armor' | 'horsePlus' | 'horseMinus'>>([]);
+  const [tuxiPickedSeats, setTuxiPickedSeats] = useState<Seat[]>([]);
   const [activeSkill, setActiveSkill] = useState<'longdan' | 'wusheng' | 'zhiheng' | 'rende' | 'zhangba' | 'ddz_sha' | null>(null);
   const [autoPickIdx, setAutoPickIdx] = useState(0);
+  const [showJudgeToast, setShowJudgeToast] = useState(false);
+
+  // Judge Flip Toast auto-hide (~2.1s)
+  useEffect(() => {
+    if (!state.lastJudge) {
+      setShowJudgeToast(false);
+      return;
+    }
+    setShowJudgeToast(true);
+    const t = window.setTimeout(() => setShowJudgeToast(false), 2100);
+    return () => window.clearTimeout(t);
+  }, [state.lastJudge?.id]);
+
+  // Reset tuxi selections when prompt appears
+  useEffect(() => {
+    if (state.pendingPrompt?.kind === 'TUXI_CHOICE') {
+      setTuxiPickedSeats([]);
+    }
+  }, [state.pendingPrompt?.kind]);
 
   // Auto-cancel active skill mode when turn or prompt changes
   useEffect(() => {
@@ -147,27 +196,27 @@ export const ActionCockpit: React.FC<Props> = ({
   );
 
   const activeCombo = useMemo(() => analyzeCombo(selectedCards), [selectedCards]);
-  const endStatus = useMemo(() => getValidEndTurnStatus(state, 0), [state]);
+  const endStatus = useMemo(() => getValidEndTurnStatus(state, mySeat), [state, mySeat]);
   const selfMj = useMemo(
     () =>
       getSelfActions(
         me,
         state.turnFlags.gangKaiPending ||
-          (state.pendingPrompt?.kind === 'MAHJONG_GANG_DISCARD' && state.pendingPrompt.seat === 0)
+          (state.pendingPrompt?.kind === 'MAHJONG_GANG_DISCARD' && state.pendingPrompt.seat === mySeat)
       ),
-    [me, state.turnFlags.gangKaiPending, state.pendingPrompt]
+    [me, state.turnFlags.gangKaiPending, state.pendingPrompt, mySeat]
   );
   const tingList = useMemo(
     () => (me.mahjongHand.length % 3 === 1 ? getTingTiles(me.mahjongHand, me.mahjongMelds, me.dingque) : []),
     [me.mahjongHand, me.mahjongMelds, me.dingque]
   );
-  const beatingCombos = useMemo(() => getBeatingCombosForPrompt(state, 0), [state]);
+  const beatingCombos = useMemo(() => getBeatingCombosForPrompt(state, mySeat), [state, mySeat]);
   const proactiveCombos = useMemo(() => findAllProactiveCombos(me.mainHand), [me.mainHand]);
 
   const isCardAllowedForSkill = (card: SgsCard, skill: typeof activeSkill): boolean => {
     if (!skill) return true;
     if (skill === 'longdan') {
-      if (state.pendingPrompt?.kind === 'SGS_RESPONSE' && state.pendingPrompt.targetSeat === 0 && state.pendingPrompt.reason === 'shan') {
+      if (state.pendingPrompt?.kind === 'SGS_RESPONSE' && state.pendingPrompt.targetSeat === mySeat && state.pendingPrompt.reason === 'shan') {
         return card.name === '杀' || card.name === '火杀' || card.name === '雷杀';
       }
       return card.name === '闪';
@@ -198,7 +247,7 @@ export const ActionCockpit: React.FC<Props> = ({
           onSelectShaCards([next[0], next[1]]);
         } else if (!activeSkill && next.length === 1) {
           const picked = me.mainHand.find((c) => c.id === next[0]);
-          onSelectShaCards(picked && isCardUsableAsSha(state, 0, picked) ? [picked.id] : []);
+          onSelectShaCards(picked && isCardUsableAsSha(state, mySeat, picked) ? [picked.id] : []);
         } else if (!activeSkill && next.length === 2 && me.equipment.weapon?.name === '丈八蛇矛') {
           onSelectShaCards([next[0], next[1]]);
         } else {
@@ -243,39 +292,41 @@ export const ActionCockpit: React.FC<Props> = ({
     setAutoPickIdx((idx) => (idx + 1) % combos.length);
   };
 
-  const enemies = state.players.filter((p) => !p.eliminated && isEnemy(0, p.seat));
-  const ally = state.players.find((p) => !p.eliminated && !isEnemy(0, p.seat) && p.seat !== 0);
+  const enemies = state.players.filter((p) => !p.eliminated && isEnemy(mySeat, p.seat));
+  const ally = state.players.find((p) => !p.eliminated && !isEnemy(mySeat, p.seat) && p.seat !== mySeat);
   const singleCard = selectedCards.length === 1 ? selectedCards[0] : null;
   const aliveSeats = state.players.filter((p) => !p.eliminated).map((p) => p.seat);
 
-  const isMyMainTurn = !state.pendingPrompt && state.currentSeat === 0 && state.turnPhase === 'action';
-  const isMyEndMahjong = !state.pendingPrompt && state.currentSeat === 0 && state.turnPhase === 'end_mahjong';
+  const isMyMainTurn = !state.pendingPrompt && state.currentSeat === mySeat && state.turnPhase === 'action';
+  const isMyEndMahjong = !state.pendingPrompt && state.currentSeat === mySeat && state.turnPhase === 'end_mahjong';
   const prompt = state.pendingPrompt;
-  const isMyDdzChain = prompt?.kind === 'DDZ_CHAIN' && prompt.chain.pendingSeat === 0;
-  const isMyPengDiscard = prompt?.kind === 'MAHJONG_PENG_DISCARD' && prompt.seat === 0;
-  const isMyMoqieDiscard = prompt?.kind === 'MAHJONG_MOQIE_DISCARD' && prompt.seat === 0;
-  const isMyGangDiscard = prompt?.kind === 'MAHJONG_GANG_DISCARD' && prompt.seat === 0;
-  const isMyFlagDying = prompt?.kind === 'FLAG_DYING_RESCUE' && prompt.queue[0] === 0;
-  const isMyDiscardHand = prompt?.kind === 'DISCARD_HAND' && prompt.seat === 0;
+  const isMyDdzChain = prompt?.kind === 'DDZ_CHAIN' && prompt.chain.pendingSeat === mySeat;
+  const isMyPengDiscard = prompt?.kind === 'MAHJONG_PENG_DISCARD' && prompt.seat === mySeat;
+  const isMyMoqieDiscard = prompt?.kind === 'MAHJONG_MOQIE_DISCARD' && prompt.seat === mySeat;
+  const isMyGangDiscard = prompt?.kind === 'MAHJONG_GANG_DISCARD' && prompt.seat === mySeat;
+  const isMyFlagDying = prompt?.kind === 'FLAG_DYING_RESCUE' && prompt.queue[0] === mySeat;
+  const isMyDiscardHand = prompt?.kind === 'DISCARD_HAND' && prompt.seat === mySeat;
   const myMjClaimOpt =
-    prompt?.kind === 'MAHJONG_CLAIM' && !prompt.decidedSeats.includes(0)
-      ? prompt.options.find((o) => o.seat === 0) ?? null
+    prompt?.kind === 'MAHJONG_CLAIM' && !prompt.decidedSeats.includes(mySeat)
+      ? prompt.options.find((o) => o.seat === mySeat) ?? null
       : null;
   const isMyMjClaim = prompt?.kind === 'MAHJONG_CLAIM' && myMjClaimOpt !== null;
-  const isMySgsResp = prompt?.kind === 'SGS_RESPONSE' && prompt.targetSeat === 0;
-  const isMyTrickReverse = prompt?.kind === 'SGS_TRICK_REVERSE' && prompt.targetSeat === 0;
-  const isMyMissile = prompt?.kind === 'MISSILE_TARGET' && prompt.queue[0] === 0;
-  const isMyPickOutside = prompt?.kind === 'PICK_OUTSIDE_PIECE' && prompt.pickerSeat === 0;
-  const isMyHuogong = prompt?.kind === 'HUOGONG_DISCARD' && prompt.casterSeat === 0;
-  const isMyWugu = prompt?.kind === 'WUGU_PICK' && prompt.queue[0] === 0;
-  const isMyZonePick = prompt?.kind === 'TRICK_ZONE_PICK' && prompt.casterSeat === 0;
-  const isMyGuanshi = prompt?.kind === 'GUANSHI_AXE' && prompt.attackerSeat === 0;
-  const isMyCixiong = prompt?.kind === 'CIXIONG_CHOICE' && prompt.targetSeat === 0;
-  const isMyQilin = prompt?.kind === 'QILIN_HORSE_PICK' && prompt.attackerSeat === 0;
-  const isMyRevivePick = prompt?.kind === 'REVIVE_PIECE_PICK' && prompt.pickerSeat === 0;
+  const isMySgsResp = prompt?.kind === 'SGS_RESPONSE' && prompt.targetSeat === mySeat;
+  const isMyTrickReverse = prompt?.kind === 'SGS_TRICK_REVERSE' && prompt.targetSeat === mySeat;
+  const isMyMissile = prompt?.kind === 'MISSILE_TARGET' && prompt.queue[0] === mySeat;
+  const isMyPickOutside = prompt?.kind === 'PICK_OUTSIDE_PIECE' && prompt.pickerSeat === mySeat;
+  const isMyHuogong = prompt?.kind === 'HUOGONG_DISCARD' && prompt.casterSeat === mySeat;
+  const isMyWugu = prompt?.kind === 'WUGU_PICK' && prompt.queue[0] === mySeat;
+  const isMyZonePick = prompt?.kind === 'TRICK_ZONE_PICK' && prompt.casterSeat === mySeat;
+  const isMyGuanshi = prompt?.kind === 'GUANSHI_AXE' && prompt.attackerSeat === mySeat;
+  const isMyCixiong = prompt?.kind === 'CIXIONG_CHOICE' && prompt.targetSeat === mySeat;
+  const isMyQilin = prompt?.kind === 'QILIN_HORSE_PICK' && prompt.attackerSeat === mySeat;
+  const isMyRevivePick = prompt?.kind === 'REVIVE_PIECE_PICK' && prompt.pickerSeat === mySeat;
+  const isMyGuicai = prompt?.kind === 'SIMAYI_GUICAI' && prompt.simayiSeat === mySeat;
+  const isMyTuxi = prompt?.kind === 'TUXI_CHOICE' && prompt.seat === mySeat;
 
   const hasDuelTarget =
-    getNonFlagNodes(state.board, 0).length > 0 &&
+    getNonFlagNodes(state.board, mySeat).length > 0 &&
     enemies.some(
       (e) =>
         !(state.enableGenerals && e.generalId === 'zhugeliang' && e.mainHand.length === 0) &&
@@ -294,7 +345,7 @@ export const ActionCockpit: React.FC<Props> = ({
   const isSinglePeach = Boolean(singleCard && singleCard.name === '桃');
   const isSingleWine = Boolean(singleCard && singleCard.name === '酒');
   const hasRevivableTarget =
-    getRevivablePieceKinds(state, 0).length > 0 ||
+    getRevivablePieceKinds(state, mySeat).length > 0 ||
     Boolean(ally && getRevivablePieceKinds(state, ally.seat).length > 0);
 
   const canSingleSgs =
@@ -327,13 +378,13 @@ export const ActionCockpit: React.FC<Props> = ({
       setNeedColorPickerFor(card.id);
       return;
     }
-    onDispatch({ type: 'PLAY_UNO_CARD', seat: 0, cardId: card.id });
+    onDispatch({ type: 'PLAY_UNO_CARD', seat: mySeat, cardId: card.id });
     clearSelection();
   };
 
   const handleConfirmUnoColor = (color: UnoActiveColor) => {
     if (!needColorPickerFor) return;
-    onDispatch({ type: 'PLAY_UNO_CARD', seat: 0, cardId: needColorPickerFor, chosenColor: color });
+    onDispatch({ type: 'PLAY_UNO_CARD', seat: mySeat, cardId: needColorPickerFor, chosenColor: color });
     clearSelection();
   };
 
@@ -341,26 +392,25 @@ export const ActionCockpit: React.FC<Props> = ({
   const unlimitedSha =
     me.equipment.weapon?.name === '诸葛连弩' ||
     (state.enableGenerals && me.generalId === 'zhangfei');
-  const myPieceCount = getSeatPieceCount(state.board, 0);
+  const myPieceCount = getSeatPieceCount(state.board, mySeat);
 
   const canUseZhiheng = isMyMainTurn && !me.leBuSiShuActive && state.enableGenerals && me.generalId === 'sunquan' && !me.usedSkillThisTurn && me.mainHand.length > 0;
   const canUseRende = isMyMainTurn && !me.leBuSiShuActive && state.enableGenerals && me.generalId === 'liubei' && !me.usedSkillThisTurn && me.mainHand.length > 0;
-  const canUseTuxi = isMyMainTurn && !me.leBuSiShuActive && state.enableGenerals && me.generalId === 'zhangliao' && !me.usedSkillThisTurn && enemies.some((e) => e.mainHand.length > 0);
   const canBtnLongdan =
     state.enableGenerals &&
     me.generalId === 'zhaoyun' &&
-    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, 0) && me.mainHand.some((c) => c.name === '闪')) ||
+    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, mySeat) && me.mainHand.some((c) => c.name === '闪')) ||
       (isMySgsResp && prompt.reason === 'shan' && me.mainHand.some((c) => c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) ||
       (isMySgsResp && prompt.reason === 'sha' && me.mainHand.some((c) => c.name === '闪')));
   const canBtnWusheng =
     state.enableGenerals &&
     me.generalId === 'guanyu' &&
-    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, 0) && me.mainHand.some((c) => c.suit === 'heart' || c.suit === 'diamond')) ||
+    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, mySeat) && me.mainHand.some((c) => c.suit === 'heart' || c.suit === 'diamond')) ||
       (isMySgsResp && prompt.reason === 'sha' && me.mainHand.some((c) => c.suit === 'heart' || c.suit === 'diamond')));
   const canBtnZhangba =
     me.equipment.weapon?.name === '丈八蛇矛' &&
     me.mainHand.length >= 2 &&
-    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, 0)) ||
+    ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, mySeat)) ||
       (isMySgsResp && prompt.reason === 'sha'));
 
   return (
@@ -397,8 +447,8 @@ export const ActionCockpit: React.FC<Props> = ({
             </span>
           )}
           {me.unoStack > 0 && (
-            <span className="uno-ok-badge" title="每喊一次 UNO 获得 1 层，可自由当作 🍑桃 或 🍶酒 使用！">
-              🎴 UNO叠层 ×{me.unoStack}
+            <span className="uno-ok-badge" title="每喊一次 UNO 获得 1 层：手牌上限 +1，且可自由当作 🍑桃 或 🍶酒 使用！">
+              🎴 UNO叠层 ×{me.unoStack} (+{me.unoStack}上限)
             </span>
           )}
           {me.engineerBuffRounds > 0 && (
@@ -410,7 +460,7 @@ export const ActionCockpit: React.FC<Props> = ({
 
         <div className="checklist-row">
           {(() => {
-            const remMoves = state.currentSeat === 0 ? getRemainingChessMoves(state, 0) : 0;
+            const remMoves = state.currentSeat === mySeat ? getRemainingChessMoves(state, mySeat) : 0;
             return (
               <span className={`check-pill ${state.turnFlags.movedPiece ? 'done' : ''}`}>
                 {state.turnFlags.movedPiece ? '✓' : '○'} 军棋移动
@@ -418,7 +468,7 @@ export const ActionCockpit: React.FC<Props> = ({
               </span>
             );
           })()}
-          <span className={`check-pill ${canUseShaThisTurn(state, 0) ? 'free' : ''}`}>
+          <span className={`check-pill ${canUseShaThisTurn(state, mySeat) ? 'free' : ''}`}>
             ⚔ 杀:{unlimitedSha ? '∞' : `${Math.max(0, 1 - state.turnFlags.playedShaCount)}/1`}
           </span>
           <span className={`check-pill ${!state.turnFlags.usedWineThisTurn ? 'free' : ''}`}>
@@ -431,7 +481,7 @@ export const ActionCockpit: React.FC<Props> = ({
             className={`btn btn-sm ${endStatus.canEnd ? 'btn-primary' : ''}`}
             disabled={!endStatus.canEnd}
             onClick={() => {
-              onDispatch({ type: 'END_TURN', seat: 0 });
+              onDispatch({ type: 'END_TURN', seat: mySeat });
               clearSelection();
             }}
             title={
@@ -449,6 +499,120 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Judge Flip Toast (animated in normal mode, flat in officeMode) */}
+      {showJudgeToast && state.lastJudge && (() => {
+        const j = state.lastJudge;
+        const shown = j.replacedCard ?? j.judgeCard;
+        return (
+          <div className={`judge-flip-toast ${j.hit ? 'ok' : 'bad'} ${officeMode ? 'flat' : 'flip-in'}`}>
+            <div className="judge-card-badge">
+              <span className={`judge-suit ${shown.suit === 'heart' || shown.suit === 'diamond' ? 'red' : 'blk'}`}>
+                {suitSymbol(shown.suit)}{rankLabel(shown.rank)}
+              </span>
+              <strong>{shown.name}</strong>
+            </div>
+            <div className="judge-meta">
+              <span className="judge-title">
+                ⚖ {SEAT_SHORT[j.targetSeat]}军【{j.trickName}】判定
+                {j.replacedCard && j.replacedBySeat !== undefined && (
+                  <em className="guicai-tag"> · {SEAT_SHORT[j.replacedBySeat]}军司马懿改判</em>
+                )}
+              </span>
+              <span className="judge-result">{j.resultText}</span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 司马懿【鬼才】Judge Replace Prompt */}
+      {isMyGuicai && (() => {
+        const guicaiCards = me.mainHand.filter(isGuicaiCard);
+        return (
+          <div className="prompt-banner sgs guicai-banner">
+            <div>
+              <strong>👑 司马懿【鬼才】改判：</strong>
+              {SEAT_SHORT[prompt.judgeTargetSeat]}军【{prompt.trickName}】翻出判定牌{' '}
+              <strong className="judge-inline-card">
+                {suitSymbol(prompt.judgeCard.suit)}{rankLabel(prompt.judgeCard.rank)} {prompt.judgeCard.name}
+              </strong>
+              （可用任意三国杀牌或扑克牌替换，共 {guicaiCards.length} 张可用）：
+            </div>
+            <div className="prompt-actions">
+              {guicaiCards.map((c) => (
+                <button
+                  key={c.id}
+                  className="btn btn-sm btn-gold"
+                  onClick={() => onDispatch({ type: 'RESPOND_GUICAI', seat: mySeat, cardId: c.id })}
+                >
+                  {suitSymbol(c.suit)}{rankLabel(c.rank)} {c.name}
+                  {c.category === 'poker' ? '(扑克)' : ''}
+                </button>
+              ))}
+              <button
+                className="btn btn-sm"
+                onClick={() => onDispatch({ type: 'RESPOND_GUICAI', seat: mySeat })}
+              >
+                不改判
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 张辽【突袭】Draw-Phase Steal Prompt */}
+      {isMyTuxi && (
+        <div className="prompt-banner sgs tuxi-banner">
+          <div>
+            <strong>👑 张辽【突袭】（摸牌阶段）：</strong>
+            可少摸 1～{prompt.maxTargets} 张牌，从所选对手处各抽取 1 张主牌（当前已选{' '}
+            <strong>{tuxiPickedSeats.length}/{prompt.maxTargets}</strong>，将正常摸{' '}
+            <strong>{Math.max(0, 4 - tuxiPickedSeats.length)}</strong> 张）：
+          </div>
+          <div className="prompt-actions">
+            {prompt.eligibleTargets.map((es) => {
+              const ep = state.players[es];
+              const picked = tuxiPickedSeats.includes(es);
+              return (
+                <button
+                  key={es}
+                  className={`btn btn-sm ${picked ? 'btn-primary' : ''}`}
+                  onClick={() =>
+                    setTuxiPickedSeats((prev) =>
+                      prev.includes(es)
+                        ? prev.filter((x) => x !== es)
+                        : prev.length >= prompt.maxTargets
+                          ? [...prev.slice(1), es]
+                          : [...prev, es]
+                    )
+                  }
+                >
+                  {picked ? '✓ ' : ''}{SEAT_SHORT[es]}军 (手牌{ep.mainHand.length})
+                </button>
+              );
+            })}
+            <button
+              className="btn btn-sm btn-gold"
+              disabled={tuxiPickedSeats.length === 0}
+              onClick={() => {
+                onDispatch({ type: 'RESPOND_TUXI', seat: mySeat, targetSeats: tuxiPickedSeats });
+                setTuxiPickedSeats([]);
+              }}
+            >
+              确认突袭 (偷{tuxiPickedSeats.length}·摸{Math.max(0, 4 - tuxiPickedSeats.length)})
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                onDispatch({ type: 'RESPOND_TUXI', seat: mySeat, targetSeats: [] });
+                setTuxiPickedSeats([]);
+              }}
+            >
+              放弃突袭，正常摸4张
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Flexible 1-Stack Dou Dizhu Choice Bar (额外移棋已默认赠送，叠层可当 杀/闪/酒/桃/摸切) */}
       {isMyMainTurn && !me.leBuSiShuActive && me.extraBasicBonus > 0 && (
         <div className="ddz-stack-bar">
@@ -465,7 +629,7 @@ export const ActionCockpit: React.FC<Props> = ({
           </span>
           <button
             className="btn btn-xs"
-            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: 0, effect: 'wine' })}
+            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: mySeat, effect: 'wine' })}
             title="消耗 1 层视为使用【酒】（下次杀师长以下+1级）"
           >
             🍶 当酒 (-1)
@@ -473,14 +637,14 @@ export const ActionCockpit: React.FC<Props> = ({
           <button
             className="btn btn-xs"
             disabled={!hasRevivableTarget}
-            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: 0, effect: 'peach' })}
+            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: mySeat, effect: 'peach' })}
             title="消耗 1 层视为使用【桃】复活 1 枚阵亡棋子"
           >
             🍑 当桃复活 (-1)
           </button>
           <button
             className="btn btn-xs"
-            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: 0, effect: 'moqie' })}
+            onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: mySeat, effect: 'moqie' })}
             title="消耗 1 层进行额外麻将摸切（摸1打1，可自摸胡）"
           >
             🀄 麻将摸切 (-1)
@@ -488,21 +652,21 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
       )}
 
-      {/* UNO Stack Bar (每喊一次 UNO +1 层，可当 桃 或 酒 使用) */}
+      {/* UNO Stack Bar (每喊一次 UNO +1 层，手牌上限 +1 且可当 桃 或 酒 使用) */}
       {isMyMainTurn && !me.leBuSiShuActive && me.unoStack > 0 && (
         <div className="uno-stack-bar">
-          <span className="uno-stack-label">🎴 UNO叠层 ×{me.unoStack}（每喊一次 UNO 获得，每层可当）：</span>
+          <span className="uno-stack-label">🎴 UNO叠层 ×{me.unoStack}（手牌上限 +{me.unoStack}，每层可当）：</span>
           <button
             className="btn btn-xs btn-uno"
             disabled={!hasRevivableTarget}
-            onClick={() => onDispatch({ type: 'USE_UNO_STACK', seat: 0, effect: 'peach' })}
+            onClick={() => onDispatch({ type: 'USE_UNO_STACK', seat: mySeat, effect: 'peach' })}
             title="消耗 1 层 UNO 叠层视为使用【桃】复活阵亡棋子（可自选）"
           >
             🍑 当桃复活 (-1)
           </button>
           <button
             className="btn btn-xs"
-            onClick={() => onDispatch({ type: 'USE_UNO_STACK', seat: 0, effect: 'wine' })}
+            onClick={() => onDispatch({ type: 'USE_UNO_STACK', seat: mySeat, effect: 'wine' })}
             title="消耗 1 层 UNO 叠层视为使用【酒】（下次杀师长以下+1级）"
           >
             🍶 当酒 (-1)
@@ -516,14 +680,15 @@ export const ActionCockpit: React.FC<Props> = ({
           <div>
             <strong>🃏 弃牌阶段：</strong>
             请点击下方主手牌选择 <strong>{prompt.requiredCount}</strong> 张弃置（已选{' '}
-            <strong>{selectedCardIds.length}/{prompt.requiredCount}</strong>，手牌上限 {me.handLimit}）
+            <strong>{selectedCardIds.length}/{prompt.requiredCount}</strong>，手牌上限 {effHandLimit}
+            {me.unoStack > 0 ? ` = 基础${me.handLimit}+UNO叠层${me.unoStack}` : ''}）
           </div>
           <div className="prompt-actions">
             <button
               className="btn btn-sm btn-danger"
               disabled={selectedCardIds.length !== prompt.requiredCount}
               onClick={() => {
-                onDispatch({ type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: selectedCardIds });
+                onDispatch({ type: 'DISCARD_MAIN_CARDS', seat: mySeat, cardIds: selectedCardIds });
                 clearSelection();
               }}
             >
@@ -550,7 +715,7 @@ export const ActionCockpit: React.FC<Props> = ({
 
       {isMyMissile && (
         <div className="prompt-banner missile">
-          <strong>🚀 {prompt.sourceReason}！请点击上方棋盘任意 1 枚敌方棋子发射导弹（剩余 {prompt.queue.filter((s) => s === 0).length} 发）！</strong>
+          <strong>🚀 {prompt.sourceReason}！请点击上方棋盘任意 1 枚敌方棋子发射导弹（剩余 {prompt.queue.filter((s) => s === mySeat).length} 发）！</strong>
         </div>
       )}
 
@@ -604,14 +769,14 @@ export const ActionCockpit: React.FC<Props> = ({
                 <button
                   key={c.id}
                   className="btn btn-sm btn-danger"
-                  onClick={() => onDispatch({ type: 'RESPOND_HUOGONG', seat: 0, discardCardId: c.id })}
+                  onClick={() => onDispatch({ type: 'RESPOND_HUOGONG', seat: mySeat, discardCardId: c.id })}
                 >
                   弃置 {suitSymbol(c.suit)}{rankLabel(c.rank)} {c.name} 点燃！
                 </button>
               ))}
               <button
                 className="btn btn-sm"
-                onClick={() => onDispatch({ type: 'RESPOND_HUOGONG', seat: 0 })}
+                onClick={() => onDispatch({ type: 'RESPOND_HUOGONG', seat: mySeat })}
               >
                 {matchCards.length === 0 ? '无同花色，放弃' : '放弃火攻'}
               </button>
@@ -630,7 +795,7 @@ export const ActionCockpit: React.FC<Props> = ({
               <button
                 key={c.id}
                 className="btn btn-sm btn-gold"
-                onClick={() => onDispatch({ type: 'PICK_WUGU_CARD', seat: 0, cardId: c.id })}
+                onClick={() => onDispatch({ type: 'PICK_WUGU_CARD', seat: mySeat, cardId: c.id })}
               >
                 {suitSymbol(c.suit)}{rankLabel(c.rank)} {c.name}
               </button>
@@ -649,32 +814,32 @@ export const ActionCockpit: React.FC<Props> = ({
             </div>
             <div className="zone-pick-row">
               {tgt.mainHand.length > 0 && (
-                <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'hand' })}>
+                <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'hand' })}>
                   手牌 (随机1张 / 共{tgt.mainHand.length})
                 </button>
               )}
               {tgt.equipment.weapon && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'weapon' })}>
+                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'weapon' })}>
                   武器：{tgt.equipment.weapon.name}
                 </button>
               )}
               {tgt.equipment.armor && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'armor' })}>
+                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'armor' })}>
                   防具：{tgt.equipment.armor.name}
                 </button>
               )}
               {tgt.equipment.horsePlus && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'horsePlus' })}>
+                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'horsePlus' })}>
                   防御马：{tgt.equipment.horsePlus.name}
                 </button>
               )}
               {tgt.equipment.horseMinus && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'horseMinus' })}>
+                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'horseMinus' })}>
                   进攻马：{tgt.equipment.horseMinus.name}
                 </button>
               )}
               {tgt.delayTricks.map((dt) => (
-                <button key={dt.id} className="btn btn-sm btn-uno" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: 0, zone: 'delay', delayCardId: dt.id })}>
+                <button key={dt.id} className="btn btn-sm btn-uno" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'delay', delayCardId: dt.id })}>
                   判定区：{dt.name}
                 </button>
               ))}
@@ -701,7 +866,7 @@ export const ActionCockpit: React.FC<Props> = ({
             <button
               className="btn btn-sm"
               onClick={() => {
-                onDispatch({ type: 'PASS_DDZ', seat: 0 });
+                onDispatch({ type: 'PASS_DDZ', seat: mySeat });
                 clearSelection();
               }}
             >
@@ -723,7 +888,7 @@ export const ActionCockpit: React.FC<Props> = ({
           {selfMj.canZimoHu && (
             <button
               className="btn btn-sm btn-danger"
-              onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' })}
+              onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
             >
               自摸胡！🚀发射{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹
             </button>
@@ -737,7 +902,7 @@ export const ActionCockpit: React.FC<Props> = ({
           {selfMj.canZimoHu && (
             <button
               className="btn btn-sm btn-danger"
-              onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' })}
+              onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
             >
               杠上开花！🚀发射{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹 ({selfMj.huResult.fan}番)
             </button>
@@ -754,21 +919,21 @@ export const ActionCockpit: React.FC<Props> = ({
           </div>
           <div className="prompt-actions">
             {myMjClaimOpt.canHu && (
-              <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: 0, decision: 'hu' })}>
+              <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: mySeat, decision: 'hu' })}>
                 胡！🚀发射导弹
               </button>
             )}
             {myMjClaimOpt.canGang && (
-              <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: 0, decision: 'gang' })}>
+              <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: mySeat, decision: 'gang' })}>
                 明杠 (补牌+2主牌)
               </button>
             )}
             {myMjClaimOpt.canPeng && (
-              <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: 0, decision: 'peng' })}>
+              <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: mySeat, decision: 'peng' })}>
                 碰
               </button>
             )}
-            <button className="btn btn-sm" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: 0, decision: 'pass' })}>
+            <button className="btn btn-sm" onClick={() => onDispatch({ type: 'CLAIM_MAHJONG', seat: mySeat, decision: 'pass' })}>
               过
             </button>
           </div>
@@ -795,7 +960,7 @@ export const ActionCockpit: React.FC<Props> = ({
                   <button
                     key={c.id}
                     className="btn btn-sm btn-uno"
-                    onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: 0, reverseCardId: c.id })}
+                    onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: mySeat, reverseCardId: c.id })}
                   >
                     ⇄ 打出 {c.name}（效果相反）
                   </button>
@@ -808,14 +973,14 @@ export const ActionCockpit: React.FC<Props> = ({
                   <button
                     key={c.id}
                     className="btn btn-sm btn-primary"
-                    onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: 0, wuxieCardId: c.id })}
+                    onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: mySeat, wuxieCardId: c.id })}
                   >
                     🛡 打出 无懈可击（抵消）
                   </button>
                 ))}
             <button
               className="btn btn-sm"
-              onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: 0 })}
+              onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: mySeat })}
             >
               放弃响应
             </button>
@@ -854,7 +1019,7 @@ export const ActionCockpit: React.FC<Props> = ({
               onClick={() => {
                 onDispatch({
                   type: 'RESPOND_GUANSHI',
-                  seat: 0,
+                  seat: mySeat,
                   cardIds: selectedCardIds,
                   equipSlots: guanshiEquipSlots,
                 });
@@ -866,7 +1031,7 @@ export const ActionCockpit: React.FC<Props> = ({
             <button
               className="btn btn-sm"
               onClick={() => {
-                onDispatch({ type: 'RESPOND_GUANSHI', seat: 0 });
+                onDispatch({ type: 'RESPOND_GUANSHI', seat: mySeat });
                 clearSelection();
               }}
             >
@@ -889,7 +1054,7 @@ export const ActionCockpit: React.FC<Props> = ({
               onClick={() => {
                 onDispatch({
                   type: 'RESPOND_CIXIONG',
-                  seat: 0,
+                  seat: mySeat,
                   choice: 'discard',
                   cardId: selectedCardIds[0],
                 });
@@ -901,7 +1066,7 @@ export const ActionCockpit: React.FC<Props> = ({
             <button
               className="btn btn-sm btn-gold"
               onClick={() => {
-                onDispatch({ type: 'RESPOND_CIXIONG', seat: 0, choice: 'draw' });
+                onDispatch({ type: 'RESPOND_CIXIONG', seat: mySeat, choice: 'draw' });
                 clearSelection();
               }}
             >
@@ -920,12 +1085,12 @@ export const ActionCockpit: React.FC<Props> = ({
             </div>
             <div className="prompt-actions">
               {def.equipment.horsePlus && (
-                <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'PICK_QILIN_HORSE', seat: 0, slot: 'horsePlus' })}>
+                <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'PICK_QILIN_HORSE', seat: mySeat, slot: 'horsePlus' })}>
                   弃防御马：{def.equipment.horsePlus.name}
                 </button>
               )}
               {def.equipment.horseMinus && (
-                <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'PICK_QILIN_HORSE', seat: 0, slot: 'horseMinus' })}>
+                <button className="btn btn-sm btn-danger" onClick={() => onDispatch({ type: 'PICK_QILIN_HORSE', seat: mySeat, slot: 'horseMinus' })}>
                   弃进攻马：{def.equipment.horseMinus.name}
                 </button>
               )}
@@ -944,7 +1109,7 @@ export const ActionCockpit: React.FC<Props> = ({
               </div>
               <p className="dice-note">
                 请选择要复活{' '}
-                <strong>{prompt.targetSeat === 0 ? '我方' : `${SEAT_SHORT[prompt.targetSeat]}军（队友）`}</strong>
+                <strong>{prompt.targetSeat === mySeat ? '我方' : `${SEAT_SHORT[prompt.targetSeat]}军（队友）`}</strong>
                 的哪一枚阵亡棋子（将立即部署到本方合法空位）：
               </p>
               <div className="revive-pick-grid">
@@ -957,7 +1122,7 @@ export const ActionCockpit: React.FC<Props> = ({
                     <button
                       key={kind}
                       className="revive-piece-btn"
-                      onClick={() => onDispatch({ type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: kind })}
+                      onClick={() => onDispatch({ type: 'PICK_REVIVE_PIECE', seat: mySeat, pieceKind: kind })}
                     >
                       <span className="rp-badge">{meta.short}</span>
                       <span className="rp-name">
@@ -975,8 +1140,8 @@ export const ActionCockpit: React.FC<Props> = ({
       })()}
 
       {isMyFlagDying && (() => {
-        const opts = getFlagRescueOptions(state, 0, prompt.dyingSeat);
-        const isSelf = prompt.dyingSeat === 0;
+        const opts = getFlagRescueOptions(state, mySeat, prompt.dyingSeat);
+        const isSelf = prompt.dyingSeat === mySeat;
         const atkLabel = prompt.sourceType === 'chess_attack' ? '反杀扛旗敌子' : '拦截来袭导弹';
         return (
           <div className="modal-backdrop">
@@ -993,7 +1158,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 {opts.peachCards.length > 0 && (
                   <button
                     className="btn btn-sm btn-danger"
-                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: 0, save: true, cardId: opts.peachCards[0].id })}
+                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: mySeat, save: true, cardId: opts.peachCards[0].id })}
                   >
                     🍑 出【桃】救旗（{atkLabel}）
                   </button>
@@ -1001,7 +1166,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 {isSelf && opts.wineCards.length > 0 && (
                   <button
                     className="btn btn-sm btn-gold"
-                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: 0, save: true, cardId: opts.wineCards[0].id })}
+                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: mySeat, save: true, cardId: opts.wineCards[0].id })}
                   >
                     🍶 自救【酒】（{atkLabel}）
                   </button>
@@ -1009,7 +1174,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 {opts.canDdzStack && (
                   <button
                     className="btn btn-sm btn-primary"
-                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: 0, save: true, useDdzStack: true })}
+                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: mySeat, save: true, useDdzStack: true })}
                   >
                     ✨ 耗 1 斗地主叠层救旗
                   </button>
@@ -1017,14 +1182,14 @@ export const ActionCockpit: React.FC<Props> = ({
                 {opts.canUnoStack && (
                   <button
                     className="btn btn-sm btn-uno"
-                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: 0, save: true, useUnoStack: true })}
+                    onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: mySeat, save: true, useUnoStack: true })}
                   >
                     🎴 耗 1 UNO 叠层救旗
                   </button>
                 )}
                 <button
                   className="btn btn-sm"
-                  onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: 0, save: false })}
+                  onClick={() => onDispatch({ type: 'RESPOND_FLAG_DYING', seat: mySeat, save: false })}
                 >
                   放弃救援
                 </button>
@@ -1053,26 +1218,26 @@ export const ActionCockpit: React.FC<Props> = ({
               .filter((c) => {
                 const isZy = state.enableGenerals && me.generalId === 'zhaoyun';
                 if (prompt.reason === 'shan') return c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀'));
-                return isCardUsableAsSha(state, 0, c) || (isZy && c.name === '闪');
+                return isCardUsableAsSha(state, mySeat, c) || (isZy && c.name === '闪');
               })
               .slice(0, 4)
               .map((c) => (
                 <button
                   key={c.id}
                   className="btn btn-sm btn-primary"
-                  onClick={() => onDispatch({ type: 'RESPOND_SGS', seat: 0, cardId: c.id, accept: false })}
+                  onClick={() => onDispatch({ type: 'RESPOND_SGS', seat: mySeat, cardId: c.id, accept: false })}
                 >
                   出 {c.name}{c.name !== '杀' && prompt.reason === 'sha' ? '(当杀)' : ''}
                 </button>
               ))}
-            {prompt.reason === 'sha' && hasZhangbaSha(state, 0) && (
+            {prompt.reason === 'sha' && hasZhangbaSha(state, mySeat) && (
               <button
                 className="btn btn-sm btn-gold"
                 onClick={() => {
                   const pair = selectedCardIds.length === 2
                     ? selectedCardIds
                     : [me.mainHand[0].id, me.mainHand[1].id];
-                  onDispatch({ type: 'RESPOND_SGS', seat: 0, cardId: pair[0], extraCardId: pair[1], accept: false });
+                  onDispatch({ type: 'RESPOND_SGS', seat: mySeat, cardId: pair[0], extraCardId: pair[1], accept: false });
                   clearSelection();
                 }}
               >
@@ -1083,7 +1248,7 @@ export const ActionCockpit: React.FC<Props> = ({
               <button
                 className="btn btn-sm btn-gold"
                 onClick={() => {
-                  onDispatch({ type: 'RESPOND_SGS', seat: 0, useDdzStack: true, accept: false });
+                  onDispatch({ type: 'RESPOND_SGS', seat: mySeat, useDdzStack: true, accept: false });
                   clearSelection();
                 }}
               >
@@ -1092,7 +1257,7 @@ export const ActionCockpit: React.FC<Props> = ({
             )}
             <button
               className="btn btn-sm btn-danger"
-              onClick={() => onDispatch({ type: 'RESPOND_SGS', seat: 0, accept: true })}
+              onClick={() => onDispatch({ type: 'RESPOND_SGS', seat: mySeat, accept: true })}
             >
               {prompt.onResolve === 'chess_combat'
                 ? '不闪，碰子结算'
@@ -1175,7 +1340,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 ? `请点选任意 2 张手牌合当【杀】响应！（已选 ${selectedCardIds.length}/2）`
                 : `请点选任意 2 张手牌（已选 ${selectedCardIds.length}/2），再点击棋盘进攻！`)}
             {activeSkill === 'zhiheng' && `请勾选任意张手牌弃置并摸等量主牌！（已选 ${selectedCardIds.length} 张）`}
-            {activeSkill === 'rende' && `请勾选 1～2 张手牌弃置；弃满 2 张立即摸 1 张并复活 1 枚阵亡棋子！（已选 ${selectedCardIds.length}/2）`}
+            {activeSkill === 'rende' && `请勾选 1～2 张手牌交给队友北军，给满 2 张立即复活 1 枚阵亡棋子！（已选 ${selectedCardIds.length}/2）`}
           </div>
           <div className="prompt-actions">
             {(activeSkill === 'longdan' || activeSkill === 'wusheng') && isMySgsResp && (
@@ -1183,7 +1348,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 className="btn btn-sm btn-primary"
                 disabled={selectedCardIds.length !== 1}
                 onClick={() => {
-                  onDispatch({ type: 'RESPOND_SGS', seat: 0, cardId: selectedCardIds[0], accept: false });
+                  onDispatch({ type: 'RESPOND_SGS', seat: mySeat, cardId: selectedCardIds[0], accept: false });
                   clearSelection();
                 }}
               >
@@ -1197,7 +1362,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 onClick={() => {
                   onDispatch({
                     type: 'RESPOND_SGS',
-                    seat: 0,
+                    seat: mySeat,
                     cardId: selectedCardIds[0],
                     extraCardId: selectedCardIds[1],
                     accept: false,
@@ -1213,7 +1378,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 className="btn btn-sm btn-primary"
                 disabled={selectedCardIds.length === 0}
                 onClick={() => {
-                  onDispatch({ type: 'USE_GENERAL_SKILL', seat: 0, skill: 'zhiheng', cardIds: selectedCardIds });
+                  onDispatch({ type: 'USE_GENERAL_SKILL', seat: mySeat, skill: 'zhiheng', cardIds: selectedCardIds });
                   clearSelection();
                 }}
               >
@@ -1225,7 +1390,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 className="btn btn-sm btn-primary"
                 disabled={selectedCardIds.length === 0}
                 onClick={() => {
-                  onDispatch({ type: 'USE_GENERAL_SKILL', seat: 0, skill: 'rende', cardIds: selectedCardIds });
+                  onDispatch({ type: 'USE_GENERAL_SKILL', seat: mySeat, skill: 'rende', cardIds: selectedCardIds });
                   clearSelection();
                 }}
               >
@@ -1249,13 +1414,24 @@ export const ActionCockpit: React.FC<Props> = ({
       {/* 国风主将框 + 独立装备区(4格) + 独立判定区 */}
       <div className="hero-zone-bar">
         {(() => {
-          const selfEligible = Boolean(playerTargetSession?.eligibleSeats.includes(0));
-          const selfIdx = playerTargetSession ? playerTargetSession.selectedSeats.indexOf(0) : -1;
+          const selfEligible = Boolean(playerTargetSession?.eligibleSeats.includes(mySeat));
+          const selfIdx = playerTargetSession ? playerTargetSession.selectedSeats.indexOf(mySeat) : -1;
           const selfPicked = selfIdx !== -1;
           return (
             <div
-              onClick={selfEligible ? () => onSelectTargetSeat(0) : undefined}
-              className={`hero-frame hover-tip-wrap ${selfEligible ? 'targetable' : ''} ${selfPicked ? 'picked-target' : ''}`}
+              onClick={
+                selfEligible
+                  ? () => onSelectTargetSeat(mySeat)
+                  : onInspect
+                    ? () =>
+                        onInspect({
+                          title: `${state.enableGenerals ? genDef.name : `${SEAT_SHORT[mySeat]}军主帅`} · [${genDef.kingdom}]`,
+                          subtitle: `手牌上限 ${effHandLimit}（基础${me.handLimit}${me.unoStack > 0 ? `+UNO叠层${me.unoStack}` : ''}） · ${genDef.skillNames.join(' · ')}`,
+                          description: genDef.summary,
+                        })
+                    : undefined
+              }
+              className={`hero-frame hover-tip-wrap tappable ${selfEligible ? 'targetable' : ''} ${selfPicked ? 'picked-target' : ''}`}
             >
               {selfEligible && (
                 <div className={`target-pick-pill ${selfPicked ? 'picked' : ''}`}>
@@ -1267,18 +1443,19 @@ export const ActionCockpit: React.FC<Props> = ({
               <GeneralPortrait generalId={me.generalId} size="md" officeMode={officeMode} />
           <div className="hero-meta">
             <div className="hero-title-row">
-              <strong>{state.enableGenerals ? genDef.name : '南军主帅'}</strong>
+              <strong>{state.enableGenerals ? genDef.name : `${SEAT_SHORT[mySeat]}军主帅`}</strong>
               <span className={`kingdom k-${genDef.kingdom}`}>{genDef.kingdom}</span>
             </div>
             <div className="hero-sub">
               <span>棋:{myPieceCount} · 亡:{me.fallenPieces.length}</span>
-              <span>上限:{me.handLimit}</span>
+              <span>上限:{effHandLimit}</span>
             </div>
             <div className="hero-skill-tags">{genDef.skillNames.join(' · ')}</div>
           </div>
           <div className="hover-tip-card tip-above">
             <div className="ht-title">
-              {genDef.name} · [{genDef.kingdom}] · 手牌上限 {genDef.handLimit}
+              {genDef.name} · [{genDef.kingdom}] · 手牌上限 {effHandLimit}
+              {me.unoStack > 0 ? `（含UNO叠层+${me.unoStack}）` : ''}
             </div>
             <div className="ht-skill">{genDef.skillNames.join(' · ')}</div>
             <div className="ht-desc">{genDef.summary}</div>
@@ -1324,20 +1501,15 @@ export const ActionCockpit: React.FC<Props> = ({
               className={`skill-btn ${activeSkill === 'rende' ? 'active' : ''}`}
               disabled={!canUseRende}
               onClick={() => activateSkillMode('rende')}
-              title="点击激活【仁德】：弃1~2张牌，满2张摸1张并复活1枚阵亡棋子"
+              title="点击激活【仁德】：交1~2张牌给队友，满2张复活1枚阵亡棋子"
             >
               仁德
             </button>
           )}
           {state.enableGenerals && me.generalId === 'zhangliao' && (
-            <button
-              className="skill-btn"
-              disabled={!canUseTuxi}
-              onClick={() => onDispatch({ type: 'USE_GENERAL_SKILL', seat: 0, skill: 'tuxi' })}
-              title="点击立即发动【突袭】：从至多2名敌方各夺取1张主牌"
-            >
-              突袭
-            </button>
+            <span className="skill-passive-chip" title={genDef.summary}>
+              突袭(摸牌阶段)
+            </span>
           )}
           {me.equipment.weapon?.name === '丈八蛇矛' && (
             <button
@@ -1359,12 +1531,12 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
 
         <div className="equip-zone">
-          <div className="zone-header">⚔ 装备区（悬浮查看技能）</div>
+          <div className="zone-header">⚔ 装备区（悬浮/点击查看）</div>
           <div className="equip-grid">
-            <HeroEquipSlot icon="⚔" label="武器" card={me.equipment.weapon} />
-            <HeroEquipSlot icon="🛡" label="防具" card={me.equipment.armor} />
-            <HeroEquipSlot icon="🐎" label="+1马" card={me.equipment.horsePlus} />
-            <HeroEquipSlot icon="🏇" label="-1马" card={me.equipment.horseMinus} />
+            <HeroEquipSlot icon="⚔" label="武器" card={me.equipment.weapon} onInspect={onInspect} />
+            <HeroEquipSlot icon="🛡" label="防具" card={me.equipment.armor} onInspect={onInspect} />
+            <HeroEquipSlot icon="🐎" label="+1马" card={me.equipment.horsePlus} onInspect={onInspect} />
+            <HeroEquipSlot icon="🏇" label="-1马" card={me.equipment.horseMinus} onInspect={onInspect} />
           </div>
         </div>
 
@@ -1375,7 +1547,20 @@ export const ActionCockpit: React.FC<Props> = ({
               <span className="judge-empty">清静无事</span>
             ) : (
               me.delayTricks.map((d) => (
-                <span key={d.id} className="judge-chip hover-tip-wrap">
+                <span
+                  key={d.id}
+                  className="judge-chip hover-tip-wrap tappable"
+                  onClick={
+                    onInspect
+                      ? () =>
+                          onInspect({
+                            title: `⏳ ${d.name}`,
+                            subtitle: `延时锦囊（我方判定区）`,
+                            description: d.description,
+                          })
+                      : undefined
+                  }
+                >
                   ⏳{d.name}
                   <div className="hover-tip-card tip-above">
                     <div className="ht-title">{d.name}</div>
@@ -1394,7 +1579,7 @@ export const ActionCockpit: React.FC<Props> = ({
           <div className="hand-header">
             <div className="me-summary">
               <strong>主手牌</strong>
-              <span className="count-chip">{me.mainHand.length}/{me.handLimit}</span>
+              <span className="count-chip">{me.mainHand.length}/{effHandLimit}</span>
               <button
                 className="btn btn-xs"
                 onClick={() => setSortMode((m) => (m === 'category' ? 'rank' : 'category'))}
@@ -1421,7 +1606,7 @@ export const ActionCockpit: React.FC<Props> = ({
 
               {isSingleSha && isMyMainTurn && (
                 <span className="sha-hint">
-                  {canUseShaThisTurn(state, 0)
+                  {canUseShaThisTurn(state, mySeat)
                     ? '⚔ 请点棋盘我方棋子→敌方棋子出【杀】进攻（不可远程狙杀）'
                     : '本回合【杀】次数已用完'}
                 </span>
@@ -1457,15 +1642,15 @@ export const ActionCockpit: React.FC<Props> = ({
                 const playerEligible = isPlayerTrick
                   ? state.players
                       .filter((pl) => {
-                        if (pl.eliminated || pl.seat === 0) return false;
+                        if (pl.eliminated || pl.seat === mySeat) return false;
                         if (singleCard.name === '过河拆桥' || singleCard.name === '顺手牵羊') {
                           const hasAnyZoneItem =
                             pl.mainHand.length > 0 ||
                             pl.delayTricks.length > 0 ||
                             Object.values(pl.equipment).some(Boolean);
-                          return hasAnyZoneItem && (isEnemy(0, pl.seat) || pl.delayTricks.length > 0);
+                          return hasAnyZoneItem && (isEnemy(mySeat, pl.seat) || pl.delayTricks.length > 0);
                         }
-                        return isEnemy(0, pl.seat) && !pl.delayTricks.some((d) => d.name === singleCard.name);
+                        return isEnemy(mySeat, pl.seat) && !pl.delayTricks.some((d) => d.name === singleCard.name);
                       })
                       .map((pl) => pl.seat)
                   : [];
@@ -1517,7 +1702,7 @@ export const ActionCockpit: React.FC<Props> = ({
                         clearSelection();
                         return;
                       }
-                      onDispatch({ type: 'PLAY_SGS_CARD', seat: 0, cardId: singleCard.id });
+                      onDispatch({ type: 'PLAY_SGS_CARD', seat: mySeat, cardId: singleCard.id });
                       clearSelection();
                     }}
                   >
@@ -1536,7 +1721,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 <button
                   className="btn btn-sm btn-gold"
                   onClick={() => {
-                    onDispatch({ type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: selectedCardIds });
+                    onDispatch({ type: 'PLAY_DDZ_COMBO', seat: mySeat, cardIds: selectedCardIds });
                     clearSelection();
                   }}
                 >
@@ -1556,7 +1741,7 @@ export const ActionCockpit: React.FC<Props> = ({
               {me.mainHand.length === 1 && !me.unoCalled && (
                 <button
                   className="btn btn-sm btn-danger"
-                  onClick={() => onDispatch({ type: 'CALL_UNO', seat: 0 })}
+                  onClick={() => onDispatch({ type: 'CALL_UNO', seat: mySeat })}
                 >
                   📢 喊 UNO! (+1叠层)
                 </button>
@@ -1596,8 +1781,12 @@ export const ActionCockpit: React.FC<Props> = ({
         <div className="hand-section mj-section">
           <div className="hand-header">
             <div className="me-summary">
-              <strong>四川血流麻将</strong>
-              <span className="dq-tag">缺{SUIT_LABEL[me.dingque]}</span>
+              <strong>极速双门麻将</strong>
+              {me.dingque ? (
+                <span className="dq-tag">缺{SUIT_LABEL[me.dingque]}</span>
+              ) : (
+                <span className="dq-tag">72张·无定缺</span>
+              )}
               {me.huCount > 0 && <span className="hu-badge">已胡×{me.huCount} ({me.totalFan}番)</span>}
               {tingList.length > 0 && (
                 <span className="ting-chip">
@@ -1611,7 +1800,7 @@ export const ActionCockpit: React.FC<Props> = ({
               {isMyMainTurn && selfMj.canZimoHu && (
                 <button
                   className="btn btn-sm btn-danger"
-                  onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' })}
+                  onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
                 >
                   自摸胡！🚀发射{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹 ({selfMj.huResult.fan}番)
                 </button>
@@ -1621,7 +1810,7 @@ export const ActionCockpit: React.FC<Props> = ({
                   <button
                     key={k}
                     className="btn btn-sm btn-primary"
-                    onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'an_gang', tileKey: k })}
+                    onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'an_gang', tileKey: k })}
                   >
                     暗杠 {formatTileKey(k)} (+2主牌)
                   </button>
@@ -1631,7 +1820,7 @@ export const ActionCockpit: React.FC<Props> = ({
                   <button
                     key={k}
                     className="btn btn-sm btn-primary"
-                    onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'bu_gang', tileKey: k })}
+                    onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'bu_gang', tileKey: k })}
                   >
                     补杠 {formatTileKey(k)} (+2主牌)
                   </button>
@@ -1687,7 +1876,7 @@ export const ActionCockpit: React.FC<Props> = ({
               </>
             )}
             {me.mahjongHand.map((tile) => {
-              const isDq = tile.suit === me.dingque;
+              const isDq = Boolean(me.dingque && tile.suit === me.dingque);
               const isJustDrawn =
                 tile.id === me.lastDrawnMahjongTileId &&
                 (isMyMainTurn || isMyEndMahjong || isMyMoqieDiscard || isMyGangDiscard);
@@ -1700,7 +1889,7 @@ export const ActionCockpit: React.FC<Props> = ({
                 <button
                   key={tile.id}
                   disabled={!canClick}
-                  onClick={() => onDispatch({ type: 'DISCARD_MAHJONG', seat: 0, tileId: tile.id })}
+                  onClick={() => onDispatch({ type: 'DISCARD_MAHJONG', seat: mySeat, tileId: tile.id })}
                   className={`mj-tile suit-${tile.suit} ${isDq ? 'dingque' : ''} ${canClick ? 'clickable' : ''} ${isJustDrawn ? 'just-drawn' : ''}`}
                   title={isDq ? '定缺牌（优先打出）' : canClick ? '点击打出此麻将牌' : '请先结束出牌阶段进入回合结束阶段再打麻将'}
                 >

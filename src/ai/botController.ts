@@ -9,12 +9,14 @@ import {
 } from '../engine/boardTopology';
 import {
   canAttackWithChess,
+  canBonusAttackWithChess,
   getFlagRescueOptions,
   getRemainingChessMoves,
   getRevivablePieceKinds,
   hasAnyEmptyLegalMove,
   hasZhangbaSha,
   isCardUsableAsSha,
+  isGuicaiCard,
 } from '../engine/gameEngine';
 import { findBeatingCombos, findBestProactiveCombo } from '../engine/doudizhu';
 import { canPlayAsUno, chooseBestUnoColor } from '../engine/uno';
@@ -24,8 +26,10 @@ function pickWorstMahjongTile(state: GameState, seat: Seat): MahjongTile | null 
   const p = state.players[seat];
   if (p.mahjongHand.length === 0) return null;
 
-  const dqTiles = p.mahjongHand.filter((t) => t.suit === p.dingque);
-  if (dqTiles.length > 0) return dqTiles[0];
+  if (p.dingque) {
+    const dqTiles = p.mahjongHand.filter((t) => t.suit === p.dingque);
+    if (dqTiles.length > 0) return dqTiles[0];
+  }
 
   if (p.hasHu) return p.mahjongHand[p.mahjongHand.length - 1];
 
@@ -354,6 +358,41 @@ export function computeBotAction(state: GameState): GameAction | null {
       };
     }
 
+    if (prompt.kind === 'SIMAYI_GUICAI') {
+      const sm = state.players[prompt.simayiSeat];
+      const candidates = sm.mainHand.filter(isGuicaiCard);
+      const isFriendly = !isEnemy(prompt.simayiSeat, prompt.judgeTargetSeat);
+      const isRed = (c: SgsCard) =>
+        c.suit === 'heart' || c.suit === 'diamond' || (c.suit === 'uno' && (c.unoColor === 'red' || c.unoColor === 'yellow'));
+      let pick: SgsCard | undefined;
+      if (prompt.trickName === '八卦阵') {
+        const curHit = isRed(prompt.judgeCard);
+        if (isFriendly && !curHit) pick = candidates.find(isRed);
+        else if (!isFriendly && curHit) pick = candidates.find((c) => !isRed(c));
+      } else if (prompt.trickName === '乐不思蜀') {
+        const bad = prompt.judgeCard.suit !== 'heart';
+        if (isFriendly && bad) pick = candidates.find((c) => c.suit === 'heart');
+        else if (!isFriendly && !bad) pick = candidates.find((c) => c.suit !== 'heart');
+      } else if (prompt.trickName === '兵粮寸断') {
+        const bad = prompt.judgeCard.suit !== 'club';
+        if (isFriendly && bad) pick = candidates.find((c) => c.suit === 'club');
+        else if (!isFriendly && !bad) pick = candidates.find((c) => c.suit !== 'club');
+      } else if (prompt.trickName === '闪电') {
+        const isHit = prompt.judgeCard.suit === 'spade' && prompt.judgeCard.rank >= 2 && prompt.judgeCard.rank <= 9;
+        if (isFriendly && isHit) pick = candidates.find((c) => !(c.suit === 'spade' && c.rank >= 2 && c.rank <= 9));
+        else if (!isFriendly && !isHit) pick = candidates.find((c) => c.suit === 'spade' && c.rank >= 2 && c.rank <= 9);
+      }
+      return { type: 'RESPOND_GUICAI', seat: prompt.simayiSeat, cardId: pick?.id };
+    }
+
+    if (prompt.kind === 'TUXI_CHOICE') {
+      return {
+        type: 'RESPOND_TUXI',
+        seat: prompt.seat,
+        targetSeats: prompt.eligibleTargets.slice(0, prompt.maxTargets),
+      };
+    }
+
     if (prompt.kind === 'REVIVE_PIECE_PICK') {
       return {
         type: 'PICK_REVIVE_PIECE',
@@ -416,7 +455,7 @@ export function computeBotAction(state: GameState): GameAction | null {
     return { type: 'SELF_MAHJONG_ACTION', seat, action: 'an_gang', tileKey: selfMj.anGangKeys[0] };
   }
 
-  // Mandatory军棋 move (drink 酒 first if available and attacking!)
+  // Mandatory军棋 move or attack-only bonus move (张飞/连弩)
   if (getRemainingChessMoves(state, seat) > 0) {
     const move = pickBestChessMove(state, seat);
     if (move) {
@@ -436,16 +475,15 @@ export function computeBotAction(state: GameState): GameAction | null {
       }
       return { type: 'MOVE_PIECE', seat, fromId: move.fromId, toId: move.toId };
     }
+  } else if (canBonusAttackWithChess(state, seat)) {
+    const atkMove = pickBestChessMove(state, seat);
+    if (atkMove && state.board[atkMove.toId]) {
+      return { type: 'MOVE_PIECE', seat, fromId: atkMove.fromId, toId: atkMove.toId };
+    }
   }
 
   // Play helpful cards (capped for brisk pace; 杀 is strictly executed via MOVE_PIECE!)
   if (!p.leBuSiShuActive && state.turnFlags.playedCardsCount < 6) {
-    if (state.enableGenerals && !p.usedSkillThisTurn) {
-      if (p.generalId === 'zhangliao') {
-        const hasEnemyHand = state.players.some((x) => !x.eliminated && isEnemy(seat, x.seat) && x.mainHand.length > 0);
-        if (hasEnemyHand) return { type: 'USE_GENERAL_SKILL', seat, skill: 'tuxi' };
-      }
-    }
 
     const combo = findBestProactiveCombo(p.mainHand);
     if (combo) {
