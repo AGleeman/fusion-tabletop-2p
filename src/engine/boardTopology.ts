@@ -538,14 +538,30 @@ export function resolvePieceCombat(
   return { result: 'both_destroyed', attackerDied: true, defenderDied: true, summary: `${atkLabel}${bonusTag} 与 ${defLabel} 同归于尽` };
 }
 
+/**
+ * All empty nodes strictly inside `seat`'s own 30-node territory (including 行营 camps and empty HQ).
+ * Returns [] when every square in own territory is occupied (piece cannot be revived!).
+ */
+export function getReviveEligibleNodeIds(
+  board: BoardState,
+  seat: Seat,
+  _kind?: PieceKind
+): string[] {
+  return TOPOLOGY.campNodesBySeat[seat].filter((n) => !board[n.id]).map((n) => n.id);
+}
+
+/** AI default revival picker strictly inside `seat`'s own territory (prefers 行营, then back-row normal slots). */
 export function findReviveNodeId(
   board: BoardState,
   seat: Seat,
   kind: PieceKind
 ): string | null {
-  const campNodes = TOPOLOGY.campNodesBySeat[seat];
-  const legalNormal = campNodes.filter((n) => {
-    if (board[n.id]) return false;
+  const eligibleIds = getReviveEligibleNodeIds(board, seat, kind);
+  if (eligibleIds.length === 0) return null;
+  const eligibleNodes = eligibleIds.map((id) => TOPOLOGY.nodes[id]);
+  const emptyCamp = eligibleNodes.find((n) => n.kind === 'camp');
+  if (emptyCamp) return emptyCamp.id;
+  const legalNormal = eligibleNodes.filter((n) => {
     if (n.kind === 'hq' || n.kind === 'camp') return false;
     if (kind === 'mine' && (n.lr ?? 0) < 4) return false;
     if (kind === 'bomb' && (n.lr ?? 0) === 0) return false;
@@ -555,9 +571,7 @@ export function findReviveNodeId(
     legalNormal.sort((a, b) => (b.lr ?? 0) - (a.lr ?? 0));
     return legalNormal[0].id;
   }
-  const anyCamp = campNodes.find((n) => !board[n.id] && n.kind !== 'hq');
-  if (anyCamp) return anyCamp.id;
-  return null;
+  return eligibleIds[0];
 }
 
 export function getSeatPieceCount(board: BoardState, seat: Seat): number {

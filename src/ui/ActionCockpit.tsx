@@ -322,6 +322,7 @@ export const ActionCockpit: React.FC<Props> = ({
   const isMyCixiong = prompt?.kind === 'CIXIONG_CHOICE' && prompt.targetSeat === mySeat;
   const isMyQilin = prompt?.kind === 'QILIN_HORSE_PICK' && prompt.attackerSeat === mySeat;
   const isMyRevivePick = prompt?.kind === 'REVIVE_PIECE_PICK' && prompt.pickerSeat === mySeat;
+  const isMyReviveNode = prompt?.kind === 'REVIVE_NODE_PICK' && prompt.pickerSeat === mySeat;
   const isMyGuicai = prompt?.kind === 'SIMAYI_GUICAI' && prompt.simayiSeat === mySeat;
   const isMyTuxi = prompt?.kind === 'TUXI_CHOICE' && prompt.seat === mySeat;
 
@@ -1110,7 +1111,7 @@ export const ActionCockpit: React.FC<Props> = ({
               <p className="dice-note">
                 请选择要复活{' '}
                 <strong>{prompt.targetSeat === mySeat ? '我方' : `${SEAT_SHORT[prompt.targetSeat]}军（队友）`}</strong>
-                的哪一枚阵亡棋子（将立即部署到本方合法空位）：
+                的哪一枚阵亡棋子（下一步将在本方棋盘范围内自选复活位置，行营也可以复活）：
               </p>
               <div className="revive-pick-grid">
                 {prompt.options.map((kind) => {
@@ -1138,6 +1139,16 @@ export const ActionCockpit: React.FC<Props> = ({
           </div>
         );
       })()}
+
+      {isMyReviveNode && (
+        <div className="prompt-banner mj">
+          <strong>
+            ✨ {prompt.reason}：请在上方棋盘{' '}
+            {prompt.targetSeat === mySeat ? '我方' : `${SEAT_SHORT[prompt.targetSeat]}军`}
+            高亮的本方空位（含行营，不可越界）点击放置复活棋子【{PIECE_META[prompt.pieceKind].label}】！
+          </strong>
+        </div>
+      )}
 
       {isMyFlagDying && (() => {
         const opts = getFlagRescueOptions(state, mySeat, prompt.dyingSeat);

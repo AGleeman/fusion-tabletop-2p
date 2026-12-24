@@ -21,6 +21,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
               <li><strong>张飞【咆哮】/诸葛连弩</strong>：基础走空位仍限 1 次；额外打出【杀】牌可获得 <strong>仅限进攻吃子</strong> 的追击移动。</li>
               <li><strong>延时锦囊 &amp; 八卦阵判定 + 司马懿【鬼才】</strong>：明确翻牌判定动画，司马懿可用 <strong>三国杀牌或扑克牌</strong> 改判！</li>
               <li><strong>张辽【突袭】（摸牌阶段）</strong>：少摸 1 张牌，从对手处抽取 1 张主牌。</li>
+              <li><strong>棋子复活（自选位置）</strong>：先选阵亡棋子，再在<strong>本方棋盘范围内点击任意空位（含行营）</strong>放置；若本方棋盘位置已全部占满则无法复活。</li>
               <li><strong>手牌上限 = 武将体力上限 + UNO叠层</strong>（每喊 1 次 UNO，上限 +1，且可当桃/酒使用）。</li>
             </ul>
           </section>

@@ -1,5 +1,6 @@
 import { GameAction, GameState, MahjongTile, PIECE_META, Seat, SgsCard, isEnemy } from '../engine/types';
 import {
+  findReviveNodeId,
   getLegalMoves,
   getMissileEligibleTargets,
   getMobileNonFlagNodes,
@@ -399,6 +400,18 @@ export function computeBotAction(state: GameState): GameAction | null {
         seat: prompt.pickerSeat,
         pieceKind: prompt.options[0],
       };
+    }
+
+    if (prompt.kind === 'REVIVE_NODE_PICK') {
+      const targetNodeId = findReviveNodeId(state.board, prompt.targetSeat, prompt.pieceKind);
+      if (targetNodeId) {
+        return {
+          type: 'PLACE_REVIVE_PIECE',
+          seat: prompt.pickerSeat,
+          targetNodeId,
+        };
+      }
+      return null;
     }
 
     if (prompt.kind === 'SGS_RESPONSE') {

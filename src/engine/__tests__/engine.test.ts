@@ -4,6 +4,7 @@ import {
   campLocalToGlobal,
   generatePresetFormation,
   getLegalMoves,
+  getReviveEligibleNodeIds,
   getSeatPieceCount,
   getTrickEligibleTargets,
   nodeId,
@@ -19,6 +20,7 @@ import {
   dispatchAction,
   getEffectiveHandLimit,
   getRemainingChessMoves,
+  getRevivablePieceKinds,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
@@ -175,8 +177,24 @@ describe('2P Fusion Engine Core Mechanics', () => {
     s = dispatchAction(s, { type: 'USE_UNO_STACK', seat: 0, effect: 'peach' });
     expect(s.pendingPrompt?.kind).toBe('REVIVE_PIECE_PICK');
     s = dispatchAction(s, { type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: 'bomb' });
+    expect(s.pendingPrompt?.kind).toBe('REVIVE_NODE_PICK');
+    const campSlot = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp' && !s.board[n.id])!.id;
+    // Out-of-territory enemy node MUST be rejected
+    expect(dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: nodeId(2, 2) })).toBe(s);
+    // Reviving into own empty 行营 camp IS allowed!
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: campSlot });
+    expect(s.board[campSlot]?.kind).toBe('bomb');
     expect(getSeatPieceCount(s.board, 0)).toBe(before + 1);
     expect(s.players[0].fallenPieces).toEqual(['commander']);
+
+    // Verify full own-territory blocks revival completely
+    const savedBoard = { ...s.board };
+    for (const n of TOPOLOGY.campNodesBySeat[0]) {
+      if (!s.board[n.id]) s.board[n.id] = { id: `fill2_${n.id}`, owner: 0, kind: 'engineer', revealed: true };
+    }
+    expect(getReviveEligibleNodeIds(s.board, 0)).toEqual([]);
+    expect(getRevivablePieceKinds(s, 0)).toEqual([]);
+    s.board = savedBoard;
 
     // 4. 2P UNO Reverse skips opponent
     const rev = makeCard('u_rev', 'UNO反转', 'uno', 0, { unoColor: 'green', unoAction: 'reverse' });

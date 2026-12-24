@@ -71,6 +71,7 @@ function isWaitingForBot(state: GameState): boolean {
     if (p.kind === 'CIXIONG_CHOICE') return state.players[p.targetSeat].isBot;
     if (p.kind === 'QILIN_HORSE_PICK') return state.players[p.attackerSeat].isBot;
     if (p.kind === 'REVIVE_PIECE_PICK') return state.players[p.pickerSeat].isBot;
+    if (p.kind === 'REVIVE_NODE_PICK') return state.players[p.pickerSeat].isBot;
     if (p.kind === 'FLAG_DYING_RESCUE') return state.players[p.queue[0]].isBot;
     if (p.kind === 'MAHJONG_GANG_DISCARD') return state.players[p.seat].isBot;
     if (p.kind === 'DISCARD_HAND') return state.players[p.seat].isBot;
@@ -655,6 +656,10 @@ export const App: React.FC = () => {
     }
     if (gameState.pendingPrompt?.kind === 'PICK_OUTSIDE_PIECE' && gameState.pendingPrompt.pickerSeat === mySeat) {
       handleDispatch({ type: 'PICK_OUTSIDE_PIECE', seat: mySeat, targetNodeId: nodeId });
+      return;
+    }
+    if (gameState.pendingPrompt?.kind === 'REVIVE_NODE_PICK' && gameState.pendingPrompt.pickerSeat === mySeat) {
+      handleDispatch({ type: 'PLACE_REVIVE_PIECE', seat: mySeat, targetNodeId: nodeId });
       return;
     }
 

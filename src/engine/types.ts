@@ -359,6 +359,14 @@ export interface RevivePiecePickPrompt {
   options: PieceKind[];
 }
 
+export interface ReviveNodePickPrompt {
+  kind: 'REVIVE_NODE_PICK';
+  pickerSeat: Seat;
+  targetSeat: Seat;
+  pieceKind: PieceKind;
+  reason: string;
+}
+
 export interface FlagDyingRescuePrompt {
   kind: 'FLAG_DYING_RESCUE';
   dyingSeat: Seat;
@@ -474,6 +482,7 @@ export type PendingPrompt =
   | CixiongChoicePrompt
   | QilinHorsePickPrompt
   | RevivePiecePickPrompt
+  | ReviveNodePickPrompt
   | FlagDyingRescuePrompt
   | SimayiGuicaiPrompt
   | TuxiChoicePrompt
@@ -613,6 +622,7 @@ export type GameAction =
   | { type: 'USE_DDZ_STACK'; seat: Seat; effect: 'move' | 'wine' | 'peach' | 'moqie' }
   | { type: 'USE_UNO_STACK'; seat: Seat; effect: 'wine' | 'peach' }
   | { type: 'PICK_REVIVE_PIECE'; seat: Seat; pieceKind: PieceKind }
+  | { type: 'PLACE_REVIVE_PIECE'; seat: Seat; targetNodeId: string }
   | { type: 'RESPOND_FLAG_DYING'; seat: Seat; save: boolean; cardId?: string; useDdzStack?: boolean; useUnoStack?: boolean }
   | { type: 'PLAY_UNO_CARD'; seat: Seat; cardId: string; chosenColor?: UnoActiveColor }
   | { type: 'CALL_UNO'; seat: Seat }

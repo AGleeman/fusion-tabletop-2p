@@ -28,6 +28,7 @@ import {
   createInitialBoard,
   findFlagNodeId,
   findReviveNodeId,
+  getReviveEligibleNodeIds,
   getLegalMoves,
   getMissileEligibleTargets,
   getMobileNonFlagNodes,
@@ -661,13 +662,19 @@ function revivePriority(kind: PieceKind): number {
 export function getRevivablePieceKinds(state: GameState, seat: Seat): PieceKind[] {
   const p = state.players[seat];
   if (p.eliminated || p.fallenPieces.length === 0) return [];
+  if (getReviveEligibleNodeIds(state.board, seat).length === 0) return [];
   const unique = Array.from(new Set(p.fallenPieces));
   return unique
-    .filter((kind) => findReviveNodeId(state.board, seat, kind) !== null)
+    .filter((kind) => getReviveEligibleNodeIds(state.board, seat, kind).length > 0)
     .sort((a, b) => revivePriority(b) - revivePriority(a));
 }
 
-function reviveFallenPiece(state: GameState, seat: Seat, chosenKind?: PieceKind): boolean {
+function reviveFallenPiece(
+  state: GameState,
+  seat: Seat,
+  chosenKind?: PieceKind,
+  chosenNodeId?: string
+): boolean {
   const p = state.players[seat];
   if (p.eliminated || p.fallenPieces.length === 0) return false;
   let kind: PieceKind | undefined = chosenKind;
@@ -678,7 +685,10 @@ function reviveFallenPiece(state: GameState, seat: Seat, chosenKind?: PieceKind)
   }
   const idx = p.fallenPieces.indexOf(kind);
   if (idx === -1) return false;
-  const nodeId = findReviveNodeId(state.board, seat, kind);
+  const eligibleNodes = getReviveEligibleNodeIds(state.board, seat, kind);
+  const nodeId = chosenNodeId
+    ? (eligibleNodes.includes(chosenNodeId) ? chosenNodeId : null)
+    : findReviveNodeId(state.board, seat, kind);
   if (!nodeId) return false;
 
   p.fallenPieces.splice(idx, 1);
@@ -688,7 +698,8 @@ function reviveFallenPiece(state: GameState, seat: Seat, chosenKind?: PieceKind)
     kind,
     revealed: true,
   };
-  addLog(state, 'chess', `✨ ${SEAT_SHORT[seat]}军复活阵亡棋子【${PIECE_META[kind].label}】！`);
+  const isCamp = TOPOLOGY.nodes[nodeId]?.kind === 'camp';
+  addLog(state, 'chess', `✨ ${SEAT_SHORT[seat]}军复活阵亡棋子【${PIECE_META[kind].label}】至${isCamp ? '行营' : '本方阵地'}！`);
   return true;
 }
 
@@ -699,20 +710,40 @@ function requestOrReviveFallenPiece(
   reason: string
 ): boolean {
   const options = getRevivablePieceKinds(state, targetSeat);
-  if (options.length === 0) return false;
+  if (options.length === 0) {
+    if (getReviveEligibleNodeIds(state.board, targetSeat).length === 0) {
+      addLog(state, 'chess', `⚠ ${SEAT_SHORT[targetSeat]}军本方棋盘位置已全部占满，无法复活棋子！`);
+    }
+    return false;
+  }
   const picker = state.players[pickerSeat];
-  if (!picker.isBot && !state.pendingPrompt && options.length > 1) {
+  if (!picker.isBot && !state.pendingPrompt) {
+    if (options.length > 1) {
+      state.pendingPrompt = {
+        kind: 'REVIVE_PIECE_PICK',
+        pickerSeat,
+        targetSeat,
+        reason,
+        options,
+      };
+      addLog(
+        state,
+        'chess',
+        `✨ ${SEAT_SHORT[pickerSeat]}军【${reason}】：请选择要复活 ${SEAT_SHORT[targetSeat]}军的哪一枚阵亡棋子！`
+      );
+      return true;
+    }
     state.pendingPrompt = {
-      kind: 'REVIVE_PIECE_PICK',
+      kind: 'REVIVE_NODE_PICK',
       pickerSeat,
       targetSeat,
+      pieceKind: options[0],
       reason,
-      options,
     };
     addLog(
       state,
       'chess',
-      `✨ ${SEAT_SHORT[pickerSeat]}军【${reason}】：请选择要复活 ${SEAT_SHORT[targetSeat]}军的哪一枚阵亡棋子！`
+      `✨ ${SEAT_SHORT[pickerSeat]}军【${reason}】：请在 ${SEAT_SHORT[targetSeat]}军本方棋盘（含行营）点击一个空位复活【${PIECE_META[options[0]].label}】！`
     );
     return true;
   }
@@ -3618,8 +3649,43 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const prompt = state.pendingPrompt;
       if (!prompt || prompt.kind !== 'REVIVE_PIECE_PICK' || prompt.pickerSeat !== action.seat) return prevState;
       if (!prompt.options.includes(action.pieceKind)) return prevState;
+      if (getReviveEligibleNodeIds(state.board, prompt.targetSeat, action.pieceKind).length === 0) {
+        state.pendingPrompt = null;
+        addLog(state, 'chess', `⚠ ${SEAT_SHORT[prompt.targetSeat]}军本方棋盘位置已全部占满，无法复活棋子！`);
+        return state;
+      }
+      if (!state.players[prompt.pickerSeat].isBot) {
+        state.pendingPrompt = {
+          kind: 'REVIVE_NODE_PICK',
+          pickerSeat: prompt.pickerSeat,
+          targetSeat: prompt.targetSeat,
+          pieceKind: action.pieceKind,
+          reason: prompt.reason,
+        };
+        addLog(
+          state,
+          'chess',
+          `✨ ${SEAT_SHORT[prompt.pickerSeat]}军请在 ${SEAT_SHORT[prompt.targetSeat]}军本方棋盘（含行营）点击一个空位复活【${PIECE_META[action.pieceKind].label}】！`
+        );
+        return state;
+      }
       state.pendingPrompt = null;
       reviveFallenPiece(state, prompt.targetSeat, action.pieceKind);
+      return state;
+    }
+
+    case 'PLACE_REVIVE_PIECE': {
+      const prompt = state.pendingPrompt;
+      if (!prompt || prompt.kind !== 'REVIVE_NODE_PICK' || prompt.pickerSeat !== action.seat) return prevState;
+      const eligible = getReviveEligibleNodeIds(state.board, prompt.targetSeat, prompt.pieceKind);
+      if (eligible.length === 0) {
+        state.pendingPrompt = null;
+        addLog(state, 'chess', `⚠ ${SEAT_SHORT[prompt.targetSeat]}军本方棋盘位置已全部占满，无法复活棋子！`);
+        return state;
+      }
+      if (!eligible.includes(action.targetNodeId)) return prevState;
+      state.pendingPrompt = null;
+      reviveFallenPiece(state, prompt.targetSeat, prompt.pieceKind, action.targetNodeId);
       return state;
     }
 
